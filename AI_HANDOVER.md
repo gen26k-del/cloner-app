@@ -1,7 +1,7 @@
 # CloneMe — AI Handover Guide
 
 > For any AI assistant or developer picking up this project cold. Read this first.
-> Last updated: 2026-11-30, at version **1.0.173** (versionCode 158).
+> Last updated: 2026-11-30, at version **1.0.174** (versionCode 159).
 
 > ⭐ **KEEP THIS FILE CURRENT — standing rule from the owner.**
 > This document is the project's memory. **Every release MUST update it in the
@@ -1533,6 +1533,73 @@ When they disagree, the user is right and the report is lying.
   and — decisive as always — the owner's popup
   verdict on .166.
 
+- **v1.0.174** — **Service-creation port
+  completed (ApplicationInfo uid
+  normalization) + stub pool 50 → 100**
+  (owner's report and go-ahead 2026-11-30).
+  Target: the dead per-clone notifications
+  (§7 item 6). The v1.0.173 smart report
+  (2026-11-30 10:52), captured while the
+  owner reproduced the failure with the
+  Facebook clone open, shows MqttServiceV2
+  startService from katana and orca, each
+  followed by the dispatcher's startCommand,
+  yet PushRx = 0 and NotifyPost = 0 — no
+  push is ever delivered to a guest. (The
+  "startService FAILED result=null" lines
+  are structural: BActivityManagerService
+  .startService returns null by
+  construction, success or failure alike.)
+  Change 1, `HCallbackProxy.java` only
+  (BActivityManagerService untouched, §8
+  rule): the DualSpaceLivre
+  handleCreateService port is completed.
+  Their 2026-08-02 piece — create the proxy
+  service manually with the existing guest
+  Application, register it in both
+  ActivityThread service maps, acknowledge
+  with serviceDoneExecuting — was already
+  ported in v1.0.168. Their 2026-07-30
+  piece was missing: before proxy creation,
+  `normalizeServiceApplicationInfoUid`
+  copies the CreateServiceData's
+  ApplicationInfo and rewrites its uid to
+  Process.myUid(), so if the manual path
+  ever declines and ActivityThread creates
+  the service the stock way, getPackageInfo
+  reuses the cached LoadedApk (with its
+  Application and ContentProviders) instead
+  of rebuilding a fresh one and
+  re-instantiating the guest Application —
+  the failure DualSpaceLivre device-verified
+  on Instagram (NetworkSecurityConfig
+  conflicts, InitializationProvider NPE).
+  A `ProxySvc: applicationInfo uid X -> Y`
+  trace fires only when a rewrite actually
+  happens. Change 2: the stub (proxy)
+  process pool grows 50 → 100 —
+  ProxyManifest.FREE_COUNT, P50..P99 stub
+  classes in all six proxy classes, and
+  matching Bcore manifest declarations
+  (processes :p50..:p99, content-provider
+  authorities 50..99); every commercial
+  cloner surveyed on 2026-11-30 declares
+  100–101 stubs, and a larger pool means
+  fewer process-recycling stalls for
+  service-hosting processes.
+  **First evidence to check:** on .174,
+  open the Facebook clone and have a
+  message/notification sent to it; then in
+  the report check (a) any `ProxySvc:
+  applicationInfo uid` lines — none at all
+  means the uid mismatch never occurs on
+  this device and Change 1 was inert here,
+  (b) MqttTrace create→destroy lifetimes
+  for MqttServiceV2, (c) NotifyPost > 0 for
+  the first time. If notifications still
+  never arrive, the service-creation seam
+  is exhausted; suspicion moves to the
+  MQTT/FBNS connection itself (§7 item 6).
 - **v1.0.173** — **Guests can list gallery media
   but cannot open it — media folders exempted
   from the IO redirect** (owner's report
@@ -2259,6 +2326,32 @@ When they disagree, the user is right and the report is lying.
    recently opened; then the .167 report's
    NotifyPost/NotifyFix/GuestDeath lines.
 
+   **Update (v1.0.173 report, 2026-11-30 10:52 —
+   the first report captured while the owner
+   reproduced the failure live, Facebook clone
+   open):** MqttTrace shows MqttServiceV2
+   startService from katana (10:49:20, 10:50:47)
+   and orca (10:49:05), each followed by the
+   dispatcher's startCommand — the starts are
+   delivered to the stub — yet PushRx = 0 and
+   NotifyPost = 0 across the whole window:
+   nothing is ever delivered to a guest. (The
+   "startService FAILED result=null" lines are
+   structural, not per-start failures:
+   BActivityManagerService.startService always
+   returns null by construction.) v1.0.174
+   responds on the service-creation seam (see
+   §6): the DualSpaceLivre handleCreateService
+   port is completed with the ApplicationInfo
+   uid normalization, and the stub pool grows
+   50 → 100 so service-hosting processes
+   recycle less. **First evidence to check:**
+   the .174 report — `ProxySvc: applicationInfo
+   uid` lines (whether the mismatch fires on
+   this device at all), MqttTrace
+   create→destroy lifetimes, and any
+   NotifyPost > 0.
+
 7. **Fresh clone opens then closes immediately (second
    Facebook clone, katana user 1) — FIXED in v1.0.156,
    pending the owner's device verdict.** Root cause
@@ -2286,8 +2379,12 @@ When they disagree, the user is right and the report is lying.
    deciding test.
 
 8. **Guests cannot open gallery media (list yes,
-   open no) — fix attempted in v1.0.173, pending
-   the owner's device verdict.** Owner's report
+   open no) — FIXED in v1.0.173, confirmed by
+   the owner's device verdict 2026-11-30
+   09:50** (photo post and the previously
+   failing AYAN video both work inside the
+   Facebook clone). Kept as the root-cause
+   record. Owner's report
    2026-11-30: the Facebook clone's picker listed
    photos/videos (after the host media permission
    was granted) but every open failed (video:

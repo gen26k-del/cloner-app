@@ -6,10 +6,12 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.ServiceInfo;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Message;
+import android.os.Process;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
@@ -274,9 +276,49 @@ public class HCallbackProxy implements IInjectHook, Handler.Callback {
             // the guest LoadedApk and instantiate the guest Application a
             // second time (Meta apps cannot survive that), and leaves the
             // proxy service "executing" until a false service ANR fires.
+            // v1.0.174: complete the DualSpaceLivre port — first normalize
+            // the ServiceInfo's ApplicationInfo uid (see the helper below),
+            // so the stock fallback path also reuses the cached LoadedApk.
+            normalizeServiceApplicationInfoUid(serviceInfo);
             return createProxyService(data, serviceInfo);
         }
         return false;
+    }
+
+    /**
+     * v1.0.174 — ported from DualSpaceLivre (pedrohlsa), RELEASE_NOTES
+     * 2026-07-30 ("Proxy service re-instantiated the guest Application").
+     * DualSpaceLivre's 2026-08-02 manual proxy-service creation (register
+     * in both ActivityThread service maps + serviceDoneExecuting
+     * acknowledgement) was already ported in v1.0.168 below; this is the
+     * remaining piece of their handleCreateService fix. If the
+     * CreateServiceData's ApplicationInfo carries a uid different from
+     * this process's uid, ActivityThread.getPackageInfo() treats it as a
+     * different package instance and rebuilds a fresh LoadedApk — no
+     * cached Application, no ContentProviders — and the guest
+     * Application can be instantiated a second time (Meta apps:
+     * NetworkSecurityConfig conflicts, androidx.startup
+     * InitializationProvider NPE). Copy the ApplicationInfo and rewrite
+     * its uid to Process.myUid() so the framework reuses the
+     * already-created LoadedApk and its Application instead. The manual
+     * creation path does not consult applicationInfo, so this only
+     * changes the stock fallback path (when createProxyService returns
+     * false) — exactly where the rebuild happened. A trace line is
+     * written whenever a rewrite actually fires, so the smart report
+     * shows whether the mismatch occurs on the device at all.
+     */
+    private static void normalizeServiceApplicationInfoUid(ServiceInfo serviceInfo) {
+        try {
+            ApplicationInfo appInfo = serviceInfo.applicationInfo;
+            if (appInfo != null && appInfo.uid != Process.myUid()) {
+                ApplicationInfo guestInfo = new ApplicationInfo(appInfo);
+                guestInfo.uid = Process.myUid();
+                serviceInfo.applicationInfo = guestInfo;
+                BlackBoxCore.traceInitPublic(BlackBoxCore.getContext(),
+                        "ProxySvc: applicationInfo uid " + appInfo.uid + " -> " + guestInfo.uid
+                                + " for " + serviceInfo.name);
+            }
+        } catch (Throwable ignored) { }
     }
 
     /**

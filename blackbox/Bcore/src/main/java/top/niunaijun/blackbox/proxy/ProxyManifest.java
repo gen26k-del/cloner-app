@@ -6,7 +6,14 @@ import top.niunaijun.blackbox.BlackBoxCore;
 
 
 public class ProxyManifest {
-    public static final int FREE_COUNT = 50;
+    // v1.0.174: stub (proxy) process pool 50 -> 100 — every commercial
+    // cloner surveyed on 2026-11-30 declares 100–101 stub processes
+    // (study file: "Commercial cloner APK structure — 2026-11-30"); a
+    // larger pool means fewer process-recycling stalls when many clones
+    // and guest child processes compete for slots. The Bcore manifest
+    // declarations and the P0..P99 stub classes were extended in the
+    // same round, so all three agree.
+    public static final int FREE_COUNT = 100;
 
     public static boolean isProxy(String msg) {
         return getBindProvider().equals(msg) || msg.contains("proxy_content_provider_");
