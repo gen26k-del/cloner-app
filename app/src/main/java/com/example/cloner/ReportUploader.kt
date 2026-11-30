@@ -39,6 +39,14 @@ import java.util.concurrent.atomic.AtomicBoolean
  *    per-build "still broken?" verdict.
  *  - BACKSTOP: at least one upload per ~20 hours regardless, so every
  *    still-open problem is re-reported daily.
+ *  - SESSION (v1.0.178): while testing, if any health activity has
+ *    accumulated since the last successful upload and that upload is
+ *    over 30 minutes old, upload once with header trigger "session".
+ *    A silent failure (a notification that never arrives) produces no
+ *    event of its own; this rule guarantees the traces of the session
+ *    around it still reach the owner promptly. Identical state is
+ *    still never re-sent: no activity since the last upload, no
+ *    session upload.
  *  - Throttling: launch/change uploads wait only for the ~3-minute
  *    debounce marker (armed by every health event, so a burst of
  *    launches batches into one upload). There is NO 30-minute
@@ -53,6 +61,7 @@ object ReportUploader {
         "https://script.google.com/macros/s/AKfycbxWVTxy3N8SgBRMn4WfdZWO9JocT0dZl6q--dPfTCWNeOV9obiu_RqbLlWQS49I4cze/exec?k=cmr-x7k9-2026"
     private const val MAX_UPLOADS_PER_HOUR = 30
     private const val BACKSTOP_MS = 20 * 3600 * 1000L
+    private const val SESSION_MS = 30 * 60 * 1000L
 
     private val running = AtomicBoolean(false)
 
@@ -131,7 +140,13 @@ object ReportUploader {
         // baseline and backstop do not wait for it.
         val wantLaunch = fold.launchDue && debouncePassed
         val wantChange = fold.trigger && debouncePassed
-        if (!baseline && !backstopDue && !wantLaunch && !wantChange) {
+        // v1.0.178: session report (see class doc). Rides no debounce -
+        // by construction it is at least SESSION_MS after the last
+        // successful upload.
+        val lastSuccess = HealthMarkers.lastUploadSuccess(ctx)
+        val sessionDue = !baseline && fold.anyActivity && lastSuccess > 0 &&
+            now - lastSuccess > SESSION_MS
+        if (!baseline && !backstopDue && !wantLaunch && !wantChange && !sessionDue) {
             // Events were folded but nothing trigger-worthy: drop the
             // debounce marker so it does not fire later for stale news.
             if (dueFile.exists() && !fold.trigger && !fold.launchDue) {
@@ -165,7 +180,7 @@ object ReportUploader {
         if (baseline) reasons.add("update_first_run")
         if (fold.launchDue) reasons.add("launch")
         if (fold.trigger) reasons.add("change")
-        if (reasons.isEmpty()) reasons.add("backstop")
+        if (reasons.isEmpty()) reasons.add(if (sessionDue) "session" else "backstop")
         else if (backstopDue && !baseline) reasons.add("backstop")
         val reason = reasons.joinToString("+")
         val header = HealthMarkers.buildHeader(ctx, pi?.versionName ?: "?", vc, reason)

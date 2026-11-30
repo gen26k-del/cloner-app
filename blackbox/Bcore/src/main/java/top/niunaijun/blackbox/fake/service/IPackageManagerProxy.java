@@ -25,6 +25,7 @@ import black.android.app.ContextImpl;
 import black.android.content.pm.BRPackageManager;
 import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.app.BActivityThread;
+import top.niunaijun.blackbox.core.GmsHidePolicy;
 import top.niunaijun.blackbox.core.env.AppSystemEnv;
 import top.niunaijun.blackbox.fake.FakeCore;
 import top.niunaijun.blackbox.fake.hook.BinderInvocationStub;
@@ -115,6 +116,106 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     // com.facebook.aura-র firebase-iid থ্রেড ঠিক এভাবেই মরেছিল
     // (ক্র্যাশ স্ট্যাক: QueryBroadcastReceivers.hook, 2026-11-23)।
     // guest-কে ফেরত দেওয়ার আগে অসম্পূর্ণ এন্ট্রি বাদ দাও।
+
+    // v1.0.178: guest-side GMS hide. The v1.0.175 hide lives in
+    // BPackageManagerService (server side) and identifies the caller
+    // from the Binder calling pid's ProcessRecord - on the device it
+    // NEVER engaged (zero "GmsHide:" lines in the .176/.177 reports),
+    // so katana/orca still saw the GMS clone as installed at the PM
+    // layer and kept choosing FCM. Here the caller is known with
+    // certainty - this proxy runs INSIDE the guest process, and
+    // BActivityThread.getAppPackageName() is the guest itself (the
+    // same identity source the working v1.0.177 bind fast-fail uses).
+    // Scope is exactly GmsHidePolicy: callers katana/orca, target
+    // com.google.android.gms ONLY. Every other guest (Chrome,
+    // Gemini, the GMS clone itself, ...) is completely unaffected,
+    // and the real GMS on the phone is untouched - the package only
+    // *looks* absent from inside those two clones.
+    private static boolean hideGms178(String targetPkg, String query) {
+        if (targetPkg == null) return false;
+        String caller = null;
+        try {
+            caller = BActivityThread.getAppPackageName();
+        } catch (Throwable ignored) { }
+        if (!GmsHidePolicy.isHiddenFor(caller, targetPkg)) return false;
+        GmsHidePolicy.traceHide(caller, targetPkg, "pm178-" + query);
+        return true;
+    }
+
+    private static String intentTargetPkg178(Intent intent) {
+        if (intent == null) return null;
+        if (intent.getComponent() != null) return intent.getComponent().getPackageName();
+        return intent.getPackage();
+    }
+
+    private static List<ResolveInfo> filterHiddenResolves178(List<ResolveInfo> list) {
+        if (list == null || list.isEmpty()) return list;
+        String caller = null;
+        try {
+            caller = BActivityThread.getAppPackageName();
+        } catch (Throwable ignored) { }
+        if (caller == null || !GmsHidePolicy.HIDE_CALLERS.contains(caller)) return list;
+        List<ResolveInfo> out = null;
+        for (int i = 0; i < list.size(); i++) {
+            ResolveInfo ri = list.get(i);
+            String pkg = null;
+            if (ri != null) {
+                if (ri.serviceInfo != null) pkg = ri.serviceInfo.packageName;
+                else if (ri.activityInfo != null) pkg = ri.activityInfo.packageName;
+                else if (ri.providerInfo != null) pkg = ri.providerInfo.packageName;
+            }
+            if (GmsHidePolicy.isHiddenFor(caller, pkg)) {
+                GmsHidePolicy.traceHide(caller, pkg, "pm178-filterResolves");
+                if (out == null) out = new ArrayList<>(list.subList(0, i));
+            } else if (out != null) {
+                out.add(ri);
+            }
+        }
+        return out != null ? out : list;
+    }
+
+    private static List<ApplicationInfo> filterHiddenApps178(List<ApplicationInfo> list) {
+        if (list == null || list.isEmpty()) return list;
+        String caller = null;
+        try {
+            caller = BActivityThread.getAppPackageName();
+        } catch (Throwable ignored) { }
+        if (caller == null || !GmsHidePolicy.HIDE_CALLERS.contains(caller)) return list;
+        List<ApplicationInfo> out = null;
+        for (int i = 0; i < list.size(); i++) {
+            ApplicationInfo ai = list.get(i);
+            String pkg = ai == null ? null : ai.packageName;
+            if (GmsHidePolicy.isHiddenFor(caller, pkg)) {
+                GmsHidePolicy.traceHide(caller, pkg, "pm178-getInstalledApplications");
+                if (out == null) out = new ArrayList<>(list.subList(0, i));
+            } else if (out != null) {
+                out.add(ai);
+            }
+        }
+        return out != null ? out : list;
+    }
+
+    private static List<PackageInfo> filterHiddenPkgs178(List<PackageInfo> list) {
+        if (list == null || list.isEmpty()) return list;
+        String caller = null;
+        try {
+            caller = BActivityThread.getAppPackageName();
+        } catch (Throwable ignored) { }
+        if (caller == null || !GmsHidePolicy.HIDE_CALLERS.contains(caller)) return list;
+        List<PackageInfo> out = null;
+        for (int i = 0; i < list.size(); i++) {
+            PackageInfo pi = list.get(i);
+            String pkg = pi == null ? null : pi.packageName;
+            if (GmsHidePolicy.isHiddenFor(caller, pkg)) {
+                GmsHidePolicy.traceHide(caller, pkg, "pm178-getInstalledPackages");
+                if (out == null) out = new ArrayList<>(list.subList(0, i));
+            } else if (out != null) {
+                out.add(pi);
+            }
+        }
+        return out != null ? out : list;
+    }
+
     private static boolean isWellFormedResolve(ResolveInfo ri) {
         if (ri == null) return false;
         ComponentInfo ci = ri.activityInfo != null ? ri.activityInfo
@@ -146,6 +247,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             Intent intent = (Intent) args[0];
             String resolvedType = (String) args[1];
             int flags = MethodParameterUtils.toInt(args[2]);
+            if (hideGms178(intentTargetPkg178(intent), "resolveIntent")) return null;
             ResolveInfo resolveInfo = BlackBoxCore.getBPackageManager().resolveIntent(intent, resolvedType, flags, BlackBoxCore.getUserId());
             if (resolveInfo != null && !isWellFormedResolve(resolveInfo)) {
                 resolveInfo = null;
@@ -165,6 +267,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             Intent intent = (Intent) args[0];
             String resolvedType = (String) args[1];
             int flags = MethodParameterUtils.toInt(args[2]);
+            if (hideGms178(intentTargetPkg178(intent), "resolveService")) return null;
             ResolveInfo resolveInfo = BlackBoxCore.getBPackageManager().resolveService(intent, flags, resolvedType, BlackBoxCore.getUserId());
             if (resolveInfo != null && !isWellFormedResolve(resolveInfo)) {
                 resolveInfo = null;
@@ -192,6 +295,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             int flags = MethodParameterUtils.toInt(args[1]);
             
             
+            if (hideGms178(packageName, "getPackageInfo")) return null;
             if ("com.android.vending".equals(packageName)) {
                 return createFakeGooglePlayServicesPackageInfo();
             }
@@ -241,6 +345,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     public static class GetPackageUid extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            if (args[0] instanceof String && hideGms178((String) args[0], "getPackageUid")) return -1;
             MethodParameterUtils.replaceFirstAppPkg(args);
             return method.invoke(who, args);
         }
@@ -252,6 +357,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             ComponentName componentName = (ComponentName) args[0];
             int flags = MethodParameterUtils.toInt(args[1]);
+            if (hideGms178(componentName.getPackageName(), "getProviderInfo")) return null;
             ProviderInfo providerInfo = BlackBoxCore.getBPackageManager().getProviderInfo(componentName, flags, BlackBoxCore.getUserId());
             if (providerInfo != null)
                 return providerInfo;
@@ -268,6 +374,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             ComponentName componentName = (ComponentName) args[0];
             int flags = MethodParameterUtils.toInt(args[1]);
+            if (hideGms178(componentName.getPackageName(), "getReceiverInfo")) return null;
             ActivityInfo receiverInfo = BlackBoxCore.getBPackageManager().getReceiverInfo(componentName, flags, BlackBoxCore.getUserId());
             if (receiverInfo != null)
                 return receiverInfo;
@@ -284,6 +391,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             ComponentName componentName = (ComponentName) args[0];
             int flags = MethodParameterUtils.toInt(args[1]);
+            if (hideGms178(componentName.getPackageName(), "getActivityInfo")) return null;
             ActivityInfo activityInfo = BlackBoxCore.getBPackageManager().getActivityInfo(componentName, flags, BlackBoxCore.getUserId());
             tracePmCheck("getActivityInfo", componentName == null ? null : componentName.getPackageName(), activityInfo != null);
             if (activityInfo != null)
@@ -302,6 +410,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             ComponentName componentName = (ComponentName) args[0];
             int flags = MethodParameterUtils.toInt(args[1]);
+            if (hideGms178(componentName.getPackageName(), "getServiceInfo")) return null;
             ServiceInfo serviceInfo = BlackBoxCore.getBPackageManager().getServiceInfo(componentName, flags, BlackBoxCore.getUserId());
             if (serviceInfo != null)
                 return serviceInfo;
@@ -318,7 +427,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             int flags = MethodParameterUtils.toInt(args[0]);
-            List<ApplicationInfo> installedApplications = BlackBoxCore.getBPackageManager().getInstalledApplications(flags, BlackBoxCore.getUserId());
+            List<ApplicationInfo> installedApplications = filterHiddenApps178(BlackBoxCore.getBPackageManager().getInstalledApplications(flags, BlackBoxCore.getUserId()));
             return ParceledListSliceCompat.create(installedApplications);
         }
     }
@@ -329,7 +438,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             int flags = MethodParameterUtils.toInt(args[0]);
-            List<PackageInfo> installedPackages = BlackBoxCore.getBPackageManager().getInstalledPackages(flags, BlackBoxCore.getUserId());
+            List<PackageInfo> installedPackages = filterHiddenPkgs178(BlackBoxCore.getBPackageManager().getInstalledPackages(flags, BlackBoxCore.getUserId()));
             return ParceledListSliceCompat.create(installedPackages);
         }
     }
@@ -344,6 +453,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
 
 
 
+            if (hideGms178(packageName, "getApplicationInfo")) return null;
             ApplicationInfo applicationInfo = BlackBoxCore.getBPackageManager().getApplicationInfo(packageName, flags, BlackBoxCore.getUserId());
             tracePmCheck("getApplicationInfo", packageName, applicationInfo != null);
             if (applicationInfo != null) {
@@ -374,7 +484,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             Intent intent = MethodParameterUtils.getFirstParam(args, Intent.class);
             String type = MethodParameterUtils.getFirstParam(args, String.class);
             Integer flags = MethodParameterUtils.getFirstParam(args, Integer.class);
-            List<ResolveInfo> resolves = sanitizeResolveList(BlackBoxCore.getBPackageManager().queryBroadcastReceivers(intent, flags, type, BActivityThread.getUserId()));
+            List<ResolveInfo> resolves = filterHiddenResolves178(sanitizeResolveList(BlackBoxCore.getBPackageManager().queryBroadcastReceivers(intent, flags, type, BActivityThread.getUserId())));
             Slog.d(TAG, "queryIntentReceivers: " + (resolves == null ? 0 : resolves.size()) + " result(s)");
 
             
@@ -402,13 +512,19 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             Intent intent = MethodParameterUtils.getFirstParam(args, Intent.class);
             String type = MethodParameterUtils.getFirstParam(args, String.class);
             Integer flags = MethodParameterUtils.getFirstParam(args, Integer.class);
-            List<ResolveInfo> resolves = sanitizeResolveList(BlackBoxCore.getBPackageManager().queryIntentActivities(intent, flags, type, BActivityThread.getUserId()));
+            List<ResolveInfo> resolves = filterHiddenResolves178(sanitizeResolveList(BlackBoxCore.getBPackageManager().queryIntentActivities(intent, flags, type, BActivityThread.getUserId())));
             tracePmCheck("queryIntentActivities", intent == null ? null : intent.getPackage(), resolves != null && !resolves.isEmpty());
             if (resolves != null && !resolves.isEmpty()) {
                 if (BuildCompat.isN()) {
                     return ParceledListSliceCompat.create(resolves);
                 }
                 return resolves;
+            }
+            if (hideGms178(intentTargetPkg178(intent), "queryIntentActivities")) {
+                if (BuildCompat.isN()) {
+                    return ParceledListSliceCompat.create(new ArrayList<ResolveInfo>());
+                }
+                return new ArrayList<ResolveInfo>();
             }
             return method.invoke(who, args);
         }

@@ -198,7 +198,7 @@ object HealthMarkers {
 
     // ---------------- folding (main process only) ----------------
 
-    class FoldResult(val trigger: Boolean, val launchDue: Boolean)
+    class FoldResult(val trigger: Boolean, val launchDue: Boolean, val anyActivity: Boolean)
 
     private fun catFor(st: State, key: String): Cat = st.cats.getOrPut(key) { Cat() }
 
@@ -468,8 +468,16 @@ object HealthMarkers {
             }
         }
 
+        // v1.0.178: any health activity since the last successful
+        // upload, trigger-worthy or not - the session-report rule in
+        // ReportUploader uses it so a test session's traces reach the
+        // owner even when nothing "changed" in the trigger sense
+        // (e.g. a notification that silently never arrived leaves no
+        // event of its own, but the session around it did).
+        val anyActivity = st.cats.values.any { it.count != it.countAtLastUpload }
+
         saveState(ctx, st)
-        return FoldResult(trigger, launchDue)
+        return FoldResult(trigger, launchDue, anyActivity)
     }
 
     // ---------------- header (main process only) ----------------
@@ -550,6 +558,9 @@ object HealthMarkers {
     }
 
     fun lastUploadAttempt(ctx: Context): Long = loadState(ctx).lastUploadAttempt
+
+    /** v1.0.178: wall-clock of the last SUCCESSFUL upload. */
+    fun lastUploadSuccess(ctx: Context): Long = loadState(ctx).lastUploadSuccess
 
     fun setLastUploadAttempt(ctx: Context, ts: Long) {
         val st = loadState(ctx)

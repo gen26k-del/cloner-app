@@ -1,7 +1,7 @@
 # CloneMe — AI Handover Guide
 
 > For any AI assistant or developer picking up this project cold. Read this first.
-> Last updated: 2026-11-30, at version **1.0.176** (versionCode 161).
+> Last updated: 2026-11-30, at version **1.0.178** (versionCode 163).
 
 > ⭐ **KEEP THIS FILE CURRENT — standing rule from the owner.**
 > This document is the project's memory. **Every release MUST update it in the
@@ -1537,6 +1537,95 @@ When they disagree, the user is right and the report is lying.
   and — decisive as always — the owner's popup
   verdict on .166.
 
+- **v1.0.178** — **Guest-side GMS hide (the
+  .175 experiment moved to the layer that can
+  see the caller) + session reports** (owner's
+  go-ahead 2026-11-30 13:19). Two changes only.
+
+  **(A) Guest-side PM hide (EXPERIMENT).**
+  Why: the .177 verdict is split. The fast-fail
+  DID flip Facebook's availability detection —
+  the owner's screenshot (2026-11-30 13:05)
+  shows the katana clone itself posting "Get
+  Google Play services / Facebook won't run
+  without Google Play services, which are
+  missing from your device"; the REGISTER bind
+  loop vanished from the traces (0 GmsBind
+  REGISTER lines in the .177 13:14 launch
+  report vs 384 in .176); the :fbns process
+  runs and MqttServiceV2 starts. Yet a real
+  message sent from another account to the
+  background-resident Facebook clone produced
+  NO notification (owner's verdict 13:12-13:15;
+  the shade showed only "CloneMe is running").
+  And the .175 server-side hide has NEVER
+  engaged: zero `GmsHide:` lines in every
+  report (.176/.177) — its caller
+  identification (Binder calling pid ->
+  ProcessRecord, in BPackageManagerService)
+  does not resolve for these calls, so at the
+  package-manager layer katana/orca still see
+  the GMS clone as installed.
+  The change: the SAME GmsHidePolicy, now
+  enforced in the guest-side
+  `IPackageManagerProxy`, which runs inside
+  the guest process where
+  `BActivityThread.getAppPackageName()` is the
+  caller with certainty (the identity source
+  the working .177 fast-fail uses). For
+  callers katana/orca and target
+  com.google.android.gms ONLY:
+  getPackageInfo / getApplicationInfo return
+  null (-> NameNotFoundException in the
+  guest), getPackageUid returns -1,
+  getServiceInfo / getActivityInfo /
+  getReceiverInfo / getProviderInfo return
+  null, resolveService / resolveIntent return
+  null with NO fall-through to the real PM,
+  queryIntentActivities returns an empty list
+  for GMS-targeted intents (no real-PM
+  fall-through), query result lists are
+  filtered of GMS entries, and
+  getInstalledApplications /
+  getInstalledPackages are filtered likewise.
+  Every hide traces through the existing
+  `GmsHidePolicy.traceHide` with query names
+  prefixed `pm178-` (report lines read
+  `GmsHide: caller=... hidden=com.google.android.gms query=pm178-...`).
+  Scope safety: the policy sets are unchanged
+  — Chrome, Gemini, WhatsApp, the GMS clone
+  itself and every other guest see GMS exactly
+  as before; the phone's real GMS is
+  untouched; the .175 server-side hide and the
+  .177 fast-fail stay in place.
+  **First evidence to check:** `GmsHide:`
+  lines with `pm178-` queries in the next
+  report (the engagement proof the .175 round
+  never produced); then the owner's repeat
+  message test. If pm178 lines appear AND
+  notifications still fail, the remaining seam
+  is FBNS/MQTT connection survival
+  (guest_death stood at 23 in the .177 13:14
+  report) — residency, not detection.
+
+  **(B) Session reports.** Why: during the
+  .177 notification test (~15 min) NO report
+  arrived — by design: restoring a clone from
+  recents is not a "launch", no new category
+  fired, and "a notification did not arrive"
+  is not an event the health system can see.
+  New rule in ReportUploader: if any health
+  activity has accumulated since the last
+  successful upload (any category count
+  differs from its countAtLastUpload;
+  HealthMarkers.fold now returns this as
+  `anyActivity`) and that upload is over 30
+  minutes old, upload once with header trigger
+  `session`. Identical state is still never
+  re-sent (no activity -> no session upload);
+  the 30/hour safety ceiling and all other
+  triggers are unchanged.
+
 - **v1.0.177** — **Notification fast-fail for
   Facebook/Messenger + reporting rules v2
   ("testing mode")** (owner's go-ahead
@@ -2793,6 +2882,27 @@ When they disagree, the user is right and the report is lying.
    MQTT channel — see §6 v1.0.175 for the
    mechanism, the gsf/vending decisions, and
    the evidence checklist.
+
+   **Update (v1.0.177 verdict + v1.0.178,
+   2026-11-30):** .177's fast-fail flipped
+   detection (owner's 13:05 screenshot: katana
+   itself posted the "Google Play services
+   missing" warning; the REGISTER loop is gone
+   from the traces; :fbns alive, MQTT service
+   starts) but the owner's message test FAILED
+   — a real message from another account to
+   the background-resident Facebook clone
+   produced no notification. Decisive
+   side-finding: the .175 server-side hide
+   NEVER engaged (zero `GmsHide:` lines in all
+   .176/.177 reports); its pid-based caller
+   identification does not resolve on this
+   device. v1.0.178 moves the same policy into
+   the guest-side IPackageManagerProxy
+   (`pm178-` trace prefix) and adds session
+   reports — see §6 v1.0.178. **First evidence
+   to check:** `GmsHide:` pm178- lines, then
+   the owner's repeat message test.
 
 7. **Fresh clone opens then closes immediately (second
    Facebook clone, katana user 1) — FIXED in v1.0.156,
