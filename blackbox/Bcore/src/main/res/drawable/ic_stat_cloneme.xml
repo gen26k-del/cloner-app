@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- CloneMe notification small icon (v1.0.182): silhouette of the app
+     logo's overlapping-squares glyph, no background. Notification small
+     icons render as an alpha silhouette, so the full-colour square logo
+     showed as a blank white box in the shade (owner, 2026-11-30). Only
+     the alpha shape matters here; the system tints it. The launcher
+     logo itself is unchanged. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- back square (outline): rect (3.5,3.5)-(13.5,13.5), r=2 -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.6"
+        android:pathData="M5.5,3.5h6a2,2 0 0 1 2,2v6a2,2 0 0 1 -2,2h-6a2,2 0 0 1 -2,-2v-6a2,2 0 0 1 2,-2z" />
+    <!-- front square (filled): rect (10.5,10.5)-(20.5,20.5), r=2 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12.5,10.5h6a2,2 0 0 1 2,2v6a2,2 0 0 1 -2,2h-6a2,2 0 0 1 -2,-2v-6a2,2 0 0 1 2,-2z" />
+</vector>

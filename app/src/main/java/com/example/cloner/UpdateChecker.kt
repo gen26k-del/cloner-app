@@ -137,11 +137,9 @@ object UpdateChecker {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             else PendingIntent.FLAG_UPDATE_CURRENT
             val pi = PendingIntent.getActivity(ctx, 0, intent, flags)
-            val icon = try {
-                ctx.applicationInfo.icon.takeIf { it != 0 } ?: android.R.drawable.sym_def_app_icon
-            } catch (_: Exception) {
-                android.R.drawable.sym_def_app_icon
-            }
+            // v1.0.182: silhouette mark, not the full-colour logo
+            // (the logo renders as a blank white box as a small icon).
+            val icon = R.drawable.ic_stat_cloneme
             val n = NotificationCompat.Builder(ctx, CHANNEL_ID)
                 .setContentTitle("CloneMe update available")
                 .setContentText("Version ${info.versionName} is ready")

@@ -57,15 +57,12 @@ public final class HostForegroundNotification {
      */
     public static Notification build(Context ctx, boolean createChannel) {
         if (createChannel) ensureChannel(ctx);
-        int icon = android.R.drawable.sym_def_app_icon;
-        try {
-            Context app = ctx.getApplicationContext();
-            if (app != null && app.getApplicationInfo() != null
-                    && app.getApplicationInfo().icon != 0) {
-                icon = app.getApplicationInfo().icon;
-            }
-        } catch (Throwable ignored) {
-        }
+        // v1.0.182: notification small icons render as an alpha
+        // silhouette — the full-colour launcher logo is a solid
+        // square, so it showed as a blank white box in the shade
+        // (owner, 2026-11-30). Use the dedicated silhouette mark
+        // (the logo's overlapping-squares glyph, no background).
+        int icon = top.niunaijun.blackbox.R.drawable.ic_stat_cloneme;
         return new NotificationCompat.Builder(ctx, CHANNEL_ID)
                 .setContentTitle(TITLE)
                 .setContentText(TEXT)

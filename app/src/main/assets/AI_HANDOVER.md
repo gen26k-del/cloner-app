@@ -1,7 +1,7 @@
 # CloneMe — AI Handover Guide
 
 > For any AI assistant or developer picking up this project cold. Read this first.
-> Last updated: 2026-11-30, at version **1.0.181** (versionCode 166).
+> Last updated: 2026-11-30, at version **1.0.182** (versionCode 167).
 
 > ⭐ **KEEP THIS FILE CURRENT — standing rule from the owner.**
 > This document is the project's memory. **Every release MUST update it in the
@@ -1608,6 +1608,31 @@ When they disagree, the user is right and the report is lying.
   (2026-11-30 13:33); auto-reports make it
   redundant. The launch_ok/launch_fail health
   markers are unchanged.
+
+- **v1.0.182** — **Notification silhouette
+  icon** (owner's ask 2026-11-30 19:12–19:15:
+  fix it together with .181 — so .181 was
+  never offered to the owner; update.json
+  jumps .180 → .182). Notification small
+  icons render as an alpha silhouette; the
+  full-colour launcher logo is a solid
+  square, so CloneMe's persistent
+  notification showed a blank white box in
+  the shade while rival Multiple App showed
+  its logo shape. New vector
+  `ic_stat_cloneme` (the logo's
+  overlapping-squares glyph, transparent
+  background; copies in Bcore res and app
+  res) is now the small icon for
+  HostForegroundNotification (the shared
+  "CloneMe is running" notification) and
+  for UpdateChecker's update notification.
+  The launcher logo itself is UNCHANGED.
+  Carries everything in .181 (capture v2 +
+  nag drop). **First evidence:** the shade
+  after install — the persistent
+  notification should show the
+  overlapping-squares mark.
 
 - **v1.0.181** — **Exception capture v2 +
   Play-services nag drop** (owner's go-ahead
