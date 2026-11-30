@@ -106,7 +106,7 @@ class UpdateActivity : Activity() {
 
     /** Download with manual redirect following (release URLs redirect). */
     private fun download(urlText: String, onProgress: (Int) -> Unit): File? {
-        return try {
+        try {
             val dir = File(cacheDir, "updates").apply { mkdirs() }
             val out = File(dir, "cloneme-update.apk")
             var url = URL(urlText)
@@ -145,7 +145,7 @@ class UpdateActivity : Activity() {
                 return if (out.length() > 0) out else null
             }
         } catch (_: Exception) {
-            null
+            return null
         }
     }
 
