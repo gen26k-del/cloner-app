@@ -69,7 +69,7 @@ public class IOCore {
         }
         String search = sBlackTree.search(path);
         if (!TextUtils.isEmpty(search))
-            return search;
+            return path;
 
         
         String key = mTrieTree.search(path);
@@ -143,6 +143,23 @@ public class IOCore {
 
                 blackRule.add("/sdcard/Pictures");
                 blackRule.add(String.format("/storage/emulated/%d/Pictures", systemUserId));
+                // v1.0.173: shared media roots must resolve to REAL storage.
+                // Guests list media via the real MediaStore, but composers open
+                // the picked item by its real _data path; redirecting these
+                // folders into the (empty) virtual external dir made every
+                // open fail (FB: "Couldn't play video - Data source error",
+                // photo posts failed the same way). The storage root and
+                // Android/ stay redirected, so app-private data is untouched.
+                blackRule.add("/sdcard/DCIM");
+                blackRule.add(String.format("/storage/emulated/%d/DCIM", systemUserId));
+                blackRule.add("/sdcard/Movies");
+                blackRule.add(String.format("/storage/emulated/%d/Movies", systemUserId));
+                blackRule.add("/sdcard/Download");
+                blackRule.add(String.format("/storage/emulated/%d/Download", systemUserId));
+                blackRule.add("/sdcard/Documents");
+                blackRule.add(String.format("/storage/emulated/%d/Documents", systemUserId));
+                blackRule.add("/sdcard/Music");
+                blackRule.add(String.format("/storage/emulated/%d/Music", systemUserId));
             }
             if (BlackBoxCore.get().isHideRoot()) {
                 hideRoot(rule);

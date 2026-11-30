@@ -1,7 +1,7 @@
 # CloneMe — AI Handover Guide
 
 > For any AI assistant or developer picking up this project cold. Read this first.
-> Last updated: 2026-11-28, at version **1.0.172** (versionCode 157).
+> Last updated: 2026-11-30, at version **1.0.173** (versionCode 158).
 
 > ⭐ **KEEP THIS FILE CURRENT — standing rule from the owner.**
 > This document is the project's memory. **Every release MUST update it in the
@@ -1533,6 +1533,51 @@ When they disagree, the user is right and the report is lying.
   and — decisive as always — the owner's popup
   verdict on .166.
 
+- **v1.0.173** — **Guests can list gallery media
+  but cannot open it — media folders exempted
+  from the IO redirect** (owner's report
+  2026-11-30 09:05, go-ahead the same morning).
+  Device evidence: inside the Facebook clone,
+  Create reel first showed "No photos on this
+  device"; after the owner granted CloneMe the
+  host Photos-and-videos permission the gallery
+  LISTED, but selecting a video failed with
+  Facebook's "Couldn't play video — An unknown
+  Data source error" and a photo post failed the
+  same way. Root cause, code-proven: the guest's
+  MediaStore query is served by the real provider
+  (listing works), but Facebook's composer opens
+  the picked item by its real `_data` path, and
+  `IOCore.redirectPath` rewrites every
+  /sdcard//storage path into the guest's virtual
+  external dir — where the real gallery files do
+  not exist, so every open hits ENOENT. The one
+  existing exemption was broken too: a black-tree
+  hit returned the matched PREFIX (`return
+  search;`), truncating .../Pictures/IMG.jpg to
+  the .../Pictures directory itself (inherited
+  upstream behaviour, not a local regression).
+  Fix, `IOCore.java` only: (1) a black-tree hit
+  now returns the original path; (2)
+  `enableRedirect`'s blackRule now also exempts
+  DCIM, Movies, Download, Documents and Music
+  (both the /sdcard and
+  /storage/emulated/<hostUserId> forms). The
+  storage root and Android/ stay redirected, so
+  app-private external data remains virtualised.
+  Accepted trade-off, told to the owner: clones
+  read/write the REAL shared media folders (that
+  is what media posting needs); those folders are
+  shared across clones and the host. **First
+  evidence to check:** on .173, in the Facebook
+  clone, post a photo and then the same AYAN
+  video that failed on .172 — both must open in
+  the composer. If opens still fail, the composer
+  is consuming descriptors or another path form,
+  and the fallback is the Blacks-BlackBox
+  approach (copy/share media into the virtual
+  space); see the study file's "Media access
+  defect — 2026-11-30" section.
 - **v1.0.172** — **Broadcast gate v2: strip
   SCREEN_ON/OFF at dynamic registration**
   (owner's go-ahead 2026-11-28 19:44). Root
@@ -2239,6 +2284,26 @@ When they disagree, the user is right and the report is lying.
    with normal LaunchTime lines. The owner's explicit
    stay-open verdict for the second clone is still the
    deciding test.
+
+8. **Guests cannot open gallery media (list yes,
+   open no) — fix attempted in v1.0.173, pending
+   the owner's device verdict.** Owner's report
+   2026-11-30: the Facebook clone's picker listed
+   photos/videos (after the host media permission
+   was granted) but every open failed (video:
+   "Couldn't play video — Data source error";
+   photo post failed too). Root cause: the
+   composer opens items by their real `_data`
+   paths, which `IOCore.redirectPath` rewrote
+   into the empty virtual external dir; the
+   Pictures exemption was itself broken (the
+   matched prefix was returned instead of the
+   path). v1.0.173 exempts the shared media roots
+   (DCIM, Movies, Download, Documents, Music,
+   Pictures) from the redirect — see §6. **First
+   evidence to check:** a photo post and the
+   previously failing AYAN video inside the
+   Facebook clone on .173.
 
 **Fixed in v1.0.150 — do not chase again:** the com.facebook.aura
 "Missing ComponentInfo!" crash (malformed ResolveInfo from the virtual
