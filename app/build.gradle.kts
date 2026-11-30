@@ -65,8 +65,8 @@ android {
         // BlackBox ফর্ক ইচ্ছা করে targetSdk 28 রাখে — নতুন Android-এর
         // আচরণ পরিবর্তনে hook ভাঙা এড়াতে। ব্যক্তিগত ব্যবহারে ঠিক আছে।
         targetSdk = 28
-        versionCode = 159
-        versionName = "1.0.174"
+        versionCode = 160
+        versionName = "1.0.175"
     }
 
     compileOptions {

@@ -1,7 +1,7 @@
 # CloneMe — AI Handover Guide
 
 > For any AI assistant or developer picking up this project cold. Read this first.
-> Last updated: 2026-11-30, at version **1.0.174** (versionCode 159).
+> Last updated: 2026-11-30, at version **1.0.175** (versionCode 160).
 
 > ⭐ **KEEP THIS FILE CURRENT — standing rule from the owner.**
 > This document is the project's memory. **Every release MUST update it in the
@@ -1533,6 +1533,97 @@ When they disagree, the user is right and the report is lying.
   and — decisive as always — the owner's popup
   verdict on .166.
 
+- **v1.0.175** — **GMS hidden from the Facebook
+  and Messenger clones — fbns forced onto its
+  MQTT fallback** (EXPERIMENT; owner's
+  go-ahead 2026-11-30 11:17, after the .174
+  verdict "still no notifications"). Evidence:
+  the .174 device report shows katana (incl.
+  its :fbns process) and orca in a c2dm
+  REGISTER bind loop against the GMS clone
+  (GmsBind x350, all outcome=virtual,
+  FcmReg = 0), PushRx = 0, NotifyPost
+  unchanged (only the same 5 old posts), and
+  NO `ProxySvc: applicationInfo uid` lines —
+  the .174 uid mismatch never occurs on this
+  device, so .174 Change 1 was inert here and
+  the service-creation seam is exhausted.
+  Diagnosis: because GMS *appears* installed
+  inside the clone, fbns chooses FCM; the
+  registration disappears into the guest GMS
+  and never completes, so the MQTT fallback
+  never engages. On GMS-less phones Facebook
+  notifies over its own MQTT channel — this
+  build makes the clone look GMS-less to
+  those two guests. Mechanism: new
+  `GmsHidePolicy` (core) holds the whole
+  experiment in two sets — HIDE_CALLERS =
+  {com.facebook.katana, com.facebook.orca},
+  HIDDEN_PACKAGES = {com.google.android.gms}
+  (empty a set and the experiment is off).
+  `BPackageManagerService` identifies the
+  calling guest from the Binder calling pid's
+  ProcessRecord (the lookup getPackagesForUid
+  already uses; in-process engine/host calls
+  have no guest record and are never
+  filtered) and, for those callers only,
+  answers GMS lookups as not-found:
+  getPackageInfo, getApplicationInfo,
+  getServiceInfo, getActivityInfo,
+  getReceiverInfo, getProviderInfo,
+  resolveService (null), resolveContentProvider
+  (null), queryIntentServices /
+  queryBroadcastReceivers (GMS entries
+  filtered), queryIntentActivities (empty
+  for the GMS package), getInstalledApplications
+  (GMS omitted; getInstalledPackages follows
+  via getPackageInfo). isInstalled() is
+  deliberately NOT filtered — BindServiceCommon
+  relies on it, so an unresolved GMS bind
+  fails silently (0) instead of falling
+  through to the real AMS. Two guest-side
+  guards in `IActivityManagerProxy` close
+  the remaining fall-throughs: a GMS-target
+  startService from katana/orca whose
+  resolution is null now returns null instead
+  of invoking the real AMS (which would reach
+  the phone's real GMS), and BindServiceCommon
+  returns 0 for a hidden-target bind that
+  reaches its real-AMS fall-through.
+  BActivityManagerService untouched (§8
+  rule). GSF is NOT hidden: zero gsf binds
+  in the .174 report (the loop is gms-only)
+  and GoogleApiAvailability's verdict keys
+  on the gms package alone; vending is NOT
+  hidden (the PM proxy already fakes its
+  PackageInfo, and no evidence implicates
+  it). Known uncovered seam (pre-existing,
+  all packages): guest `queryIntentServices()`
+  has no IPackageManagerProxy hook and falls
+  through to the host PM —
+  GoogleApiAvailability does not use it (it
+  keys on getPackageInfo). Trace: `GmsHide:
+  caller=.. hidden=.. query=..`, first
+  occurrence per combo per process.
+  Accepted risk (owner agreed): Facebook /
+  Messenger may show "Google Play services
+  missing" warnings or degrade GMS-dependent
+  features inside those two clones.
+  **First evidence to check:** install .175,
+  open the Facebook clone — note any
+  Play-services warning; trigger a
+  notification from another account while
+  the clone is open. In the .175 report:
+  `GmsHide:` lines present (mechanism
+  engaged); the katana/orca GmsBind REGISTER
+  loop STOPPED; MqttService activity
+  continues; PushRx > 0 and/or new
+  NotifyPost entries = the experiment
+  works. If GmsHide fires and the loop stops
+  but PushRx stays 0, fbns is not falling
+  back in the clone environment and the
+  MQTT-liveness question (next paragraph)
+  is next.
 - **v1.0.174** — **Service-creation port
   completed (ApplicationInfo uid
   normalization) + stub pool 50 → 100**
@@ -2351,6 +2442,26 @@ When they disagree, the user is right and the report is lying.
    this device at all), MqttTrace
    create→destroy lifetimes, and any
    NotifyPost > 0.
+
+   **Update (v1.0.174 verdict + v1.0.175,
+   2026-11-30):** the owner's verdict on .174
+   is "still no notifications, same as
+   before", and the .174 report contains no
+   `ProxySvc: applicationInfo uid` lines at
+   all — the uid mismatch does not occur on
+   this device and the service-creation seam
+   is exhausted. The same report pins the
+   loop precisely: GmsBind x350 of c2dm
+   REGISTER binds from katana (incl. :fbns)
+   and orca into the guest GMS, FcmReg = 0,
+   PushRx = 0, NotifyPost unchanged.
+   v1.0.175 therefore runs the PM-lie
+   experiment weighed since .159: GMS is
+   hidden from the katana/orca guests
+   (GmsHidePolicy) so fbns falls back to its
+   MQTT channel — see §6 v1.0.175 for the
+   mechanism, the gsf/vending decisions, and
+   the evidence checklist.
 
 7. **Fresh clone opens then closes immediately (second
    Facebook clone, katana user 1) — FIXED in v1.0.156,

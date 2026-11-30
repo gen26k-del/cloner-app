@@ -35,6 +35,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.core.GmsCore;
+import top.niunaijun.blackbox.core.GmsHidePolicy;
 import top.niunaijun.blackbox.core.env.BEnvironment;
 import top.niunaijun.blackbox.core.system.BProcessManagerService;
 import top.niunaijun.blackbox.core.system.ISystemService;
@@ -69,6 +70,70 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
 
     public static BPackageManagerService get() {
         return sService;
+    }
+
+    // v1.0.175: GMS-hide experiment - see GmsHidePolicy. The calling
+    // guest is identified from the Binder calling pid's ProcessRecord
+    // (the same lookup getPackagesForUid() already uses). In-process
+    // engine calls (ActiveServices, BAMS) and host-UI calls have no
+    // guest record -> caller null -> nothing is hidden, so the
+    // engine's own resolution and the GMS clone itself are never
+    // affected. isInstalled() is deliberately NOT filtered:
+    // BindServiceCommon's unresolved-virtual path relies on it to
+    // return a silent bind failure (0) instead of falling through
+    // to the real AMS.
+    private String getCallingGuestPackage175() {
+        try {
+            ProcessRecord record = BProcessManagerService.get()
+                    .findProcessByPid(Binder.getCallingPid());
+            if (record != null) {
+                return record.getPackageName();
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private boolean isHiddenForCaller175(String targetPkg, String query) {
+        String caller = getCallingGuestPackage175();
+        if (!GmsHidePolicy.isHiddenFor(caller, targetPkg)) {
+            return false;
+        }
+        GmsHidePolicy.traceHide(caller, targetPkg, query);
+        return true;
+    }
+
+    private List<ResolveInfo> filterHiddenResolves175(List<ResolveInfo> list, String query) {
+        if (list == null || list.isEmpty()) {
+            return list;
+        }
+        String caller = getCallingGuestPackage175();
+        if (caller == null || !GmsHidePolicy.HIDE_CALLERS.contains(caller)) {
+            return list;
+        }
+        List<ResolveInfo> out = null;
+        for (int i = 0; i < list.size(); i++) {
+            ResolveInfo ri = list.get(i);
+            String pkg = null;
+            if (ri != null) {
+                if (ri.serviceInfo != null) {
+                    pkg = ri.serviceInfo.packageName;
+                } else if (ri.activityInfo != null) {
+                    pkg = ri.activityInfo.packageName;
+                } else if (ri.providerInfo != null) {
+                    pkg = ri.providerInfo.packageName;
+                }
+            }
+            if (GmsHidePolicy.isHiddenFor(caller, pkg)) {
+                GmsHidePolicy.traceHide(caller, pkg, query);
+                if (out == null) {
+                    out = new ArrayList<>(list.subList(0, i));
+                }
+            } else if (out != null) {
+                out.add(ri);
+            }
+        }
+        return out != null ? out : list;
     }
 
     public BPackageManagerService() {
@@ -135,6 +200,7 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
     @Override
     public ApplicationInfo getApplicationInfo(String packageName, int flags, int userId) {
         if (!sUserManager.exists(userId)) return null;
+        if (isHiddenForCaller175(packageName, "getApplicationInfo")) return null;
         if (Objects.equals(packageName, BlackBoxCore.getHostPkg())) {
             try {
                 return BlackBoxCore.getPackageManager().getApplicationInfo(packageName, flags);
@@ -159,6 +225,9 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
     @Override
     public ResolveInfo resolveService(Intent intent, int flags, String resolvedType, int userId) {
         if (!sUserManager.exists(userId)) return null;
+        String targetPkg175 = intent.getComponent() != null
+                ? intent.getComponent().getPackageName() : intent.getPackage();
+        if (isHiddenForCaller175(targetPkg175, "resolveService")) return null;
         List<ResolveInfo> query = queryIntentServicesInternal(
                 intent, resolvedType, flags, userId);
         if (query != null) {
@@ -201,11 +270,11 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
                 BPackageSettings bPackageSettings = mPackages.get(pkgName);
                 if (bPackageSettings != null) {
                     final BPackage pkg = bPackageSettings.pkg;
-                    return mComponentResolver.queryServices(intent, resolvedType, flags, pkg.services,
-                            userId);
+                    return filterHiddenResolves175(mComponentResolver.queryServices(intent, resolvedType, flags, pkg.services,
+                            userId), "queryIntentServices");
                 }
             } else {
-               return mComponentResolver.queryServices(intent, resolvedType, flags, userId);
+               return filterHiddenResolves175(mComponentResolver.queryServices(intent, resolvedType, flags, userId), "queryIntentServices");
             }
             return Collections.emptyList();
         }
@@ -221,7 +290,12 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
     @Override
     public ProviderInfo resolveContentProvider(String authority, int flags, int userId) {
         if (!sUserManager.exists(userId)) return null;
-        return mComponentResolver.queryProvider(authority, flags, userId);
+        ProviderInfo providerInfo = mComponentResolver.queryProvider(authority, flags, userId);
+        if (providerInfo != null
+                && isHiddenForCaller175(providerInfo.packageName, "resolveContentProvider")) {
+            return null;
+        }
+        return providerInfo;
     }
 
     @Override
@@ -352,6 +426,7 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
     @Override
     public PackageInfo getPackageInfo(String packageName, int flags, int userId) {
         if (!sUserManager.exists(userId)) return null;
+        if (isHiddenForCaller175(packageName, "getPackageInfo")) return null;
         if (Objects.equals(packageName, BlackBoxCore.getHostPkg())) {
             try {
                 return BlackBoxCore.getPackageManager().getPackageInfo(packageName, flags);
@@ -377,6 +452,7 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
     @Override
     public ServiceInfo getServiceInfo(ComponentName component, int flags, int userId) {
         if (!sUserManager.exists(userId)) return null;
+        if (isHiddenForCaller175(component.getPackageName(), "getServiceInfo")) return null;
         flags = updateFlags(flags, userId);
         synchronized (mPackages) {
             BPackage.Service s = mComponentResolver.getService(component);
@@ -411,6 +487,7 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
     @Override
     public ActivityInfo getReceiverInfo(ComponentName component, int flags, int userId) {
         if (!sUserManager.exists(userId)) return null;
+        if (isHiddenForCaller175(component.getPackageName(), "getReceiverInfo")) return null;
         synchronized (mPackages) {
             BPackage.Activity a = mComponentResolver.getReceiver(component);
             if (a != null) {
@@ -426,6 +503,7 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
     @Override
     public ActivityInfo getActivityInfo(ComponentName component, int flags, int userId) {
         if (!sUserManager.exists(userId)) return null;
+        if (isHiddenForCaller175(component.getPackageName(), "getActivityInfo")) return null;
         synchronized (mPackages) {
             BPackage.Activity a = mComponentResolver.getActivity(component);
 
@@ -442,6 +520,7 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
     @Override
     public ProviderInfo getProviderInfo(ComponentName component, int flags, int userId) {
         if (!sUserManager.exists(userId)) return null;
+        if (isHiddenForCaller175(component.getPackageName(), "getProviderInfo")) return null;
         synchronized (mPackages) {
             BPackage.Provider p = mComponentResolver.getProvider(component);
             if (p != null) {
@@ -490,6 +569,7 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
     private List<ApplicationInfo> getInstalledApplicationsListInternal(int flags, int userId,
                                                                        int callingUid) {
         if (!sUserManager.exists(userId)) return Collections.emptyList();
+        final String caller175 = getCallingGuestPackage175();
 
         
         synchronized (mPackages) {
@@ -505,6 +585,10 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
 
 
 
+                if (GmsHidePolicy.isHiddenFor(caller175, ps.pkg.packageName)) {
+                    GmsHidePolicy.traceHide(caller175, ps.pkg.packageName, "getInstalledApplications");
+                    continue;
+                }
                 ApplicationInfo ai = PackageManagerCompat.generateApplicationInfo(ps.pkg, flags,
                         ps.readUserState(userId), userId);
                 if (ai != null) {
@@ -546,6 +630,9 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
         List<ResolveInfo> result;
         synchronized (mPackages) {
             if (pkgName != null) {
+                if (isHiddenForCaller175(pkgName, "queryIntentActivities")) {
+                    return Collections.emptyList();
+                }
                 BPackageSettings bPackageSettings = mPackages.get(pkgName);
                 result = null;
                 if (bPackageSettings != null) {
@@ -599,10 +686,10 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
             BPackageSettings bPackageSettings = mPackages.get(pkgName);
             if (bPackageSettings != null) {
                 final BPackage pkg = bPackageSettings.pkg;
-                return mComponentResolver.queryReceivers(
-                        intent, resolvedType, flags, pkg.receivers, userId);
+                return filterHiddenResolves175(mComponentResolver.queryReceivers(
+                        intent, resolvedType, flags, pkg.receivers, userId), "queryBroadcastReceivers");
             } else {
-                return mComponentResolver.queryReceivers(intent, resolvedType, flags, userId);
+                return filterHiddenResolves175(mComponentResolver.queryReceivers(intent, resolvedType, flags, userId), "queryBroadcastReceivers");
             }
         }
     }
@@ -615,6 +702,16 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
         if (TextUtils.isEmpty(processName))
             return providers;
         providers.addAll(mComponentResolver.queryProviders(processName, null, flags, userId));
+        String caller175 = getCallingGuestPackage175();
+        if (caller175 != null && GmsHidePolicy.HIDE_CALLERS.contains(caller175)) {
+            for (int i = providers.size() - 1; i >= 0; i--) {
+                String pkg = providers.get(i).packageName;
+                if (GmsHidePolicy.isHiddenFor(caller175, pkg)) {
+                    GmsHidePolicy.traceHide(caller175, pkg, "queryContentProviders");
+                    providers.remove(i);
+                }
+            }
+        }
         return providers;
     }
 

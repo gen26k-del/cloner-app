@@ -31,6 +31,7 @@ import black.android.content.pm.BRUserInfo;
 import black.android.util.BRSingleton;
 import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.app.BActivityThread;
+import top.niunaijun.blackbox.core.GmsHidePolicy;
 import top.niunaijun.blackbox.core.env.AppSystemEnv;
 import top.niunaijun.blackbox.entity.AppConfig;
 import top.niunaijun.blackbox.entity.am.RunningAppProcessInfo;
@@ -239,6 +240,17 @@ public class IActivityManagerProxy extends ClassInvocationStub {
             tracePushService(intent, resolveInfo);
             traceGmsService(intent, resolveInfo);
             if (resolveInfo == null) {
+                // v1.0.175: GMS-hide - a GMS-target startService from
+                // katana/orca must fail as "package absent" (null),
+                // not fall through to the real AMS, where the real
+                // GMS on the phone would answer it.
+                String targetPkg175 = intent.getComponent() != null
+                        ? intent.getComponent().getPackageName() : intent.getPackage();
+                String caller175 = BActivityThread.getAppPackageName();
+                if (GmsHidePolicy.isHiddenFor(caller175, targetPkg175)) {
+                    GmsHidePolicy.traceHide(caller175, targetPkg175, "startService");
+                    return null;
+                }
                 return method.invoke(who, args);
             }
 
@@ -570,6 +582,17 @@ public class IActivityManagerProxy extends ClassInvocationStub {
             }
             if (isVirtual) {
                 Slog.w(TAG, "BindServiceCommon: unresolved virtual service " + intent.getComponent());
+                traceBindOutcome159(intent, bindTargetPkg159, gmsTarget159, bindCls159, false, "failed0");
+                return 0;
+            }
+            // v1.0.175: GMS-hide - a GMS-target bind from katana/orca
+            // that reached here unresolved (e.g. no component on the
+            // intent, so isVirtual could not catch it) must still
+            // fail as "package absent" (0), never fall through to
+            // the real AMS / real GMS.
+            String bindCaller175 = BActivityThread.getAppPackageName();
+            if (GmsHidePolicy.isHiddenFor(bindCaller175, bindTargetPkg159)) {
+                GmsHidePolicy.traceHide(bindCaller175, bindTargetPkg159, "bindService");
                 traceBindOutcome159(intent, bindTargetPkg159, gmsTarget159, bindCls159, false, "failed0");
                 return 0;
             }
