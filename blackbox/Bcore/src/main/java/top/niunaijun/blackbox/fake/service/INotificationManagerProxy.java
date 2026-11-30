@@ -152,6 +152,30 @@ public class INotificationManagerProxy extends BinderInvocationStub {
             String tag = (String) args[getTagIndex()];
             int id = (int) args[getIdIndex()];
             Notification notification = MethodParameterUtils.getFirstParam(args, Notification.class);
+            // v1.0.181: drop the "Get Google Play services" nag that
+            // katana/orca post because GMS is deliberately hidden from
+            // them inside the clone (v1.0.177/178). It is not a message
+            // notification; it repeats and misleads the owner into
+            // thinking notifications fail because Play services is
+            // missing. Drop only that nag (observed id 10436, or the
+            // Play-services wording), only for katana/orca.
+            try {
+                String callerPkg = BActivityThread.getAppPackageName();
+                if ("com.facebook.katana".equals(callerPkg) || "com.facebook.orca".equals(callerPkg)) {
+                    boolean nag = (id == 10436);
+                    if (!nag && notification != null && notification.extras != null) {
+                        CharSequence t = notification.extras.getCharSequence(Notification.EXTRA_TITLE);
+                        CharSequence x = notification.extras.getCharSequence(Notification.EXTRA_TEXT);
+                        nag = (t != null && t.toString().contains("Google Play services"))
+                                || (x != null && x.toString().contains("Google Play services"));
+                    }
+                    if (nag) {
+                        BlackBoxCore.traceInitPublic(BlackBoxCore.getContext(),
+                                "NotifyNagDrop181: pkg=" + callerPkg + " id=" + id);
+                        return 0;
+                    }
+                }
+            } catch (Throwable ignored) { }
             BNotificationManager.get().enqueueNotificationWithTag(id, tag, notification);
             traceNotify("NotifyPost", id, tag);
             return 0;

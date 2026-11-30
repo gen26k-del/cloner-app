@@ -1,7 +1,7 @@
 # CloneMe — AI Handover Guide
 
 > For any AI assistant or developer picking up this project cold. Read this first.
-> Last updated: 2026-11-30, at version **1.0.180** (versionCode 165).
+> Last updated: 2026-11-30, at version **1.0.181** (versionCode 166).
 
 > ⭐ **KEEP THIS FILE CURRENT — standing rule from the owner.**
 > This document is the project's memory. **Every release MUST update it in the
@@ -1608,6 +1608,52 @@ When they disagree, the user is right and the report is lying.
   (2026-11-30 13:33); auto-reports make it
   redundant. The launch_ok/launch_fail health
   markers are unchanged.
+
+- **v1.0.181** — **Exception capture v2 +
+  Play-services nag drop** (owner's go-ahead
+  2026-11-30 19:07). Two changes.
+
+  **(A) Capture v2.** The .180 device reports
+  proved the diagnosis (Chrome loads
+  libchrome.so from within the REAL base.apk,
+  relroMode=2, abort in nativeLoadLibrary)
+  but the .180 Guest exception log came back
+  EMPTY: its separate tag-filtered logcat
+  exec raced logcat buffer rotation — the
+  death log, built from the first dump
+  (logOut), DID contain the cr_JniAndroid /
+  chromium lines (19:03:45 crash), including
+  the single frame line, but every filter
+  dropped the exception header line.
+  Fix: exceptionLog is now computed inside
+  the tombstone block from logOut itself,
+  keeping cr_JniAndroid / JniAndroid /
+  cr_Linker / cr_LibraryLoader /
+  AndroidRuntime / chromium / java.lang. /
+  android.os. / Exception / Caused by /
+  at org.chromium lines (≤120). The separate
+  exec is removed.
+
+  **(B) Nag drop.** `EnqueueNotificationWithTag`
+  in INotificationManagerProxy now drops the
+  "Get Google Play services" nag for
+  katana/orca (id 10436, or title/text
+  containing "Google Play services"), traced
+  as `NotifyNagDrop181:`. The nag is a side
+  effect of the deliberate GMS hide
+  (.177/.178); the owner kept reading it as
+  "Facebook cannot notify because Play
+  services is missing" (2026-11-30 19:09).
+  It is not a message notification. Real
+  message notifications remain the open
+  residency/MQTT problem (§7).
+
+  **First evidence to check:** the first
+  report after a Chrome crash on .181 — the
+  Guest exception log should finally name
+  the Java exception; .182 targets it. Also
+  `NotifyNagDrop181:` lines and the nag's
+  absence from the shade.
 
 - **v1.0.180** — **Chrome crash: capture the
   Java exception behind the native abort**

@@ -454,6 +454,7 @@ fun buildSmartReportText(ctx: Context, cloneList: List<CloneId>, gms: String): S
     // মরলো বোঝার একমাত্র সূত্র। লগ ভিউ ফ্রেমগুলো কেটে ফেলে, তাই
     // রিপোর্টেই ধরো (সংক্ষিপ্ত আকারে: ফ্রেম নম্বর, pc, লাইব্রেরি)।
     var deathLog = ""
+    var exceptionLog = ""
     var rawWindow = ""
     var browserWindow = ""
     val tombstone = runCatching {
@@ -513,6 +514,20 @@ fun buildSmartReportText(ctx: Context, cloneList: List<CloneId>, gms: String): S
             listOf("ChildProcessService Newly created: ${creatingCount}  times - renderer being created again and again (churn); the real cause of death must be looked for in the lines above")
         else emptyList()
         deathLog = (deathSummary + deathLines).joinToString("\n")
+        // v1.0.181: Guest exception log v2 — v1.0.180 ran a SECOND,
+        // tag-filtered logcat exec which came back empty on device
+        // (the crash lines had rotated out of the buffer by then).
+        // Derive it from THIS dump instead: the death log above proves
+        // logOut already contains the cr_JniAndroid / chromium lines,
+        // including the exception header line every other filter drops.
+        exceptionLog = logOut.lines().filter { line ->
+            line.contains("cr_JniAndroid") || line.contains("JniAndroid")
+                || line.contains("cr_Linker") || line.contains("cr_LibraryLoader")
+                || line.contains("AndroidRuntime") || line.contains("chromium")
+                || line.contains("java.lang.") || line.contains("android.os.")
+                || line.contains("Exception") || line.contains("Caused by")
+                || line.contains("at org.chromium")
+        }.takeLast(120).joinToString("\n")
         // v1.0.128: শেষ মৃত প্রসেসের কাঁচা লগ — keyword ফিল্টার
         // যা ধরতে পারে না (যেমন নেটিভ "chromium" ট্যাগের লাইন) তা
         // দেখতে, শেষ GONE pid-এর সব লাইন ফিল্টার ছাড়াই নাও।
@@ -583,33 +598,11 @@ fun buildSmartReportText(ctx: Context, cloneList: List<CloneId>, gms: String): S
     sb.append(if (tombstone.isEmpty()) "No tombstone frames found\n" else tombstone + "\n")
     sb.append("\n--- Death log ---\n")
     sb.append(if (deathLog.isEmpty()) "No death log found\n" else deathLog + "\n")
-    // v1.0.180: Guest exception log — Chrome's native abort (jni_android
-    // FATAL, "Uncaught Java exception in native code") names no Java
-    // exception in the tombstone; the stack is printed to logcat by
-    // Chromium's exception reporter at crash time but no report filter
-    // kept those lines, so the defect stayed invisible. Pull a separate
-    // tag-filtered logcat dump (30-minute window — tag filters keep it
-    // cheap) and keep exception/stack lines only.
-    val exceptionLog = runCatching {
-        val calE = java.util.Calendar.getInstance()
-        calE.add(java.util.Calendar.MINUTE, -30)
-        val sinceE = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US).format(calE.time)
-        val procE = Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-t", sinceE,
-            "AndroidRuntime:V", "chromium:V", "cr_JavaExceptionReporter:V",
-            "JavaExceptionReporter:V", "System.err:V", "*:S"))
-        val outE = procE.inputStream.bufferedReader().readText()
-        procE.waitFor()
-        val ekeys = listOf("FATAL EXCEPTION", "Uncaught", "jni_android",
-            "UnsatisfiedLinkError", "NoClassDefFoundError", "ClassNotFoundException",
-            "NullPointerException", "IllegalStateException", "RuntimeException",
-            "cr_LibraryLoader", "LibraryLoader", "Linker", "Exception", "Caused by")
-        outE.lines().filter { l ->
-            ekeys.any { l.contains(it) } || l.contains("\tat ") ||
-                l.contains("at org.") || l.contains("at com.") ||
-                l.contains("at java.") || l.contains("at android.")
-        }.takeLast(150).joinToString("\n")
-    }.getOrDefault("")
-    sb.append("\n--- Guest exception log (v1.0.180) ---\n")
+    // v1.0.181: exceptionLog is computed inside the tombstone block
+    // above, from the same logOut dump the death log uses (v2 — the
+    // v1.0.180 separate tag-filtered exec raced logcat buffer rotation
+    // and returned empty on device).
+    sb.append("\n--- Guest exception log (v1.0.181) ---\n")
     sb.append(if (exceptionLog.isEmpty()) "No guest exception lines found\n" else exceptionLog + "\n")
     sb.append("\n--- Raw log of the last dead process ---\n")
     sb.append(if (rawWindow.isEmpty()) "No raw log\n" else rawWindow + "\n")
