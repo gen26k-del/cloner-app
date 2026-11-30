@@ -1,7 +1,7 @@
 # CloneMe — AI Handover Guide
 
 > For any AI assistant or developer picking up this project cold. Read this first.
-> Last updated: 2026-11-30, at version **1.0.182** (versionCode 167).
+> Last updated: 2026-11-30, at version **1.0.183** (versionCode 168).
 
 > ⭐ **KEEP THIS FILE CURRENT — standing rule from the owner.**
 > This document is the project's memory. **Every release MUST update it in the
@@ -1608,6 +1608,37 @@ When they disagree, the user is right and the report is lying.
   (2026-11-30 13:33); auto-reports make it
   redundant. The launch_ok/launch_fail health
   markers are unchanged.
+
+- **v1.0.183** — **Exception capture v3:
+  crash-pid pinned** (owner's go-ahead
+  2026-11-30 21:30). Report layer only. The
+  .182 device report (20:45) proved v2 works
+  but drowns: its broad keyword filter hit
+  the 120-line cap on other apps' warning
+  noise (Firebase/WorkManager spam from the
+  Facebook processes) and the Chrome
+  crash's exception header line was cut.
+  What v2 DID capture: two Chrome crashes
+  (20:42:37/41), frames showing the abort
+  inside `SplitChromeApplication.
+  attachBaseContext` → `LinkerJni.
+  nativeLoadLibrary`, through a
+  `java.lang.reflect.Proxy.invoke` frame.
+  v3: collect pids whose lines mention
+  LinkerJni / libchromium_android_linker /
+  cr_JniAndroid (tombstone + exception
+  reporter print under the crashing pid),
+  keep ALL those pids' lines unfiltered
+  (cap 250), pin JniAndroid / Uncaught /
+  FATAL header lines (≤30) at the top;
+  falls back to the v2 filter when no
+  crash pid is found. **First evidence:**
+  the first report after a Chrome tap on
+  .183 — the Guest exception log (v1.0.183)
+  section should open with "crash pids:"
+  and the pinned header lines should
+  finally NAME the Java exception; the
+  build after that targets it.
 
 - **v1.0.182** — **Notification silhouette
   icon** (owner's ask 2026-11-30 19:12–19:15:

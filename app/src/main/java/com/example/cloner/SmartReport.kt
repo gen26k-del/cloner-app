@@ -514,20 +514,47 @@ fun buildSmartReportText(ctx: Context, cloneList: List<CloneId>, gms: String): S
             listOf("ChildProcessService Newly created: ${creatingCount}  times - renderer being created again and again (churn); the real cause of death must be looked for in the lines above")
         else emptyList()
         deathLog = (deathSummary + deathLines).joinToString("\n")
-        // v1.0.181: Guest exception log v2 — v1.0.180 ran a SECOND,
-        // tag-filtered logcat exec which came back empty on device
-        // (the crash lines had rotated out of the buffer by then).
-        // Derive it from THIS dump instead: the death log above proves
-        // logOut already contains the cr_JniAndroid / chromium lines,
-        // including the exception header line every other filter drops.
-        exceptionLog = logOut.lines().filter { line ->
-            line.contains("cr_JniAndroid") || line.contains("JniAndroid")
-                || line.contains("cr_Linker") || line.contains("cr_LibraryLoader")
-                || line.contains("AndroidRuntime") || line.contains("chromium")
-                || line.contains("java.lang.") || line.contains("android.os.")
-                || line.contains("Exception") || line.contains("Caused by")
-                || line.contains("at org.chromium")
-        }.takeLast(120).joinToString("\n")
+        // v1.0.183: Guest exception log v3 — v2's broad keyword
+        // filter filled its 120-line cap with other apps' warning
+        // noise (Firebase/WorkManager spam from the Facebook
+        // processes) and the Chrome crash's exception header line
+        // was cut off (device report 2026-11-30 20:45). v3 pins the
+        // crash itself: collect the pids whose lines mention the
+        // Chromium linker / LinkerJni / cr_JniAndroid (the tombstone
+        // and the exception reporter both print under the crashing
+        // process's own pid), keep ALL of those pids' lines
+        // unfiltered (cap 250), and pin any JniAndroid / Uncaught /
+        // FATAL header lines at the very top so they cannot be cut.
+        // Falls back to the v2 keyword filter when no crash pid is
+        // found.
+        exceptionLog = runCatching {
+            val allLines = logOut.lines()
+            val crashPids = allLines.filter { line ->
+                line.contains("LinkerJni") || line.contains("libchromium_android_linker")
+                    || line.contains("cr_JniAndroid")
+            }.mapNotNull { line ->
+                val parts = line.split(Regex("\\s+"))
+                if (parts.size > 3) parts[2] else null
+            }.toSet()
+            val headerLines = allLines.filter { line ->
+                line.contains("JniAndroid") || line.contains("Uncaught")
+                    || line.contains("FATAL EXCEPTION")
+            }.takeLast(30)
+            val pidLines = if (crashPids.isEmpty()) emptyList() else allLines.filter { line ->
+                val parts = line.split(Regex("\\s+"))
+                parts.size > 3 && crashPids.contains(parts[2])
+            }.takeLast(250)
+            val body = if (pidLines.isNotEmpty()) pidLines else allLines.filter { line ->
+                line.contains("cr_JniAndroid") || line.contains("JniAndroid")
+                    || line.contains("cr_Linker") || line.contains("cr_LibraryLoader")
+                    || line.contains("AndroidRuntime") || line.contains("chromium")
+                    || line.contains("java.lang.") || line.contains("android.os.")
+                    || line.contains("Exception") || line.contains("Caused by")
+                    || line.contains("at org.chromium")
+            }.takeLast(120)
+            (listOf("crash pids: " + if (crashPids.isEmpty()) "none found" else crashPids.joinToString(",")) +
+                headerLines + listOf("--- crash pid lines ---") + body).joinToString("\n")
+        }.getOrDefault("")
         // v1.0.128: শেষ মৃত প্রসেসের কাঁচা লগ — keyword ফিল্টার
         // যা ধরতে পারে না (যেমন নেটিভ "chromium" ট্যাগের লাইন) তা
         // দেখতে, শেষ GONE pid-এর সব লাইন ফিল্টার ছাড়াই নাও।
@@ -598,11 +625,12 @@ fun buildSmartReportText(ctx: Context, cloneList: List<CloneId>, gms: String): S
     sb.append(if (tombstone.isEmpty()) "No tombstone frames found\n" else tombstone + "\n")
     sb.append("\n--- Death log ---\n")
     sb.append(if (deathLog.isEmpty()) "No death log found\n" else deathLog + "\n")
-    // v1.0.181: exceptionLog is computed inside the tombstone block
-    // above, from the same logOut dump the death log uses (v2 — the
-    // v1.0.180 separate tag-filtered exec raced logcat buffer rotation
+    // v1.0.183: exceptionLog is computed inside the tombstone block
+    // above, from the same logOut dump the death log uses (v3 —
+    // crash-pid pinned; v2's keyword filter drowned in noise, and
+    // v1.0.180's separate tag-filtered exec raced buffer rotation
     // and returned empty on device).
-    sb.append("\n--- Guest exception log (v1.0.181) ---\n")
+    sb.append("\n--- Guest exception log (v1.0.183) ---\n")
     sb.append(if (exceptionLog.isEmpty()) "No guest exception lines found\n" else exceptionLog + "\n")
     sb.append("\n--- Raw log of the last dead process ---\n")
     sb.append(if (rawWindow.isEmpty()) "No raw log\n" else rawWindow + "\n")
