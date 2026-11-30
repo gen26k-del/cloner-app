@@ -72,6 +72,13 @@ public class INotificationManagerProxy extends BinderInvocationStub {
             BlackBoxCore.traceInitPublic(BlackBoxCore.getContext(),
                     action + ": pkg=" + pkg + " user=" + BActivityThread.getUserId()
                             + " id=" + id + " tag=" + tag);
+            // v1.0.176: a real guest notification post is the positive
+            // health signal for the automatic report upload - it can
+            // close the "notifications_silent" problem category.
+            if ("NotifyPost".equals(action)) {
+                top.niunaijun.blackbox.core.HealthEvents.append(
+                        BlackBoxCore.getContext(), "notify_ok", pkg);
+            }
         } catch (Throwable ignored) { }
     }
 

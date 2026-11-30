@@ -13,13 +13,16 @@ import android.util.Log;
 import androidx.core.app.NotificationCompat;
 
 import top.niunaijun.blackbox.BlackBoxCore;
+import top.niunaijun.blackbox.core.HostForegroundNotification;
 import top.niunaijun.blackbox.utils.compat.BuildCompat;
 
 
 public class DaemonService extends Service {
     public static final String TAG = "DaemonService";
-    private static final int NOTIFY_ID = BlackBoxCore.getHostPkg().hashCode();
-    private static final String CHANNEL_ID = "blackbox_daemon_channel";
+    // v1.0.176: shared host foreground notification (one quiet entry for
+    // the whole app) instead of this service's own "BlackBox Core" post.
+    private static final int NOTIFY_ID = HostForegroundNotification.NOTIFICATION_ID;
+    private static final String CHANNEL_ID = HostForegroundNotification.CHANNEL_ID;
     private static final String CHANNEL_NAME = "BlackBox Daemon Service";
     private static final String CHANNEL_DESCRIPTION = "Keeps BlackBox core services running";
 
@@ -74,27 +77,8 @@ public class DaemonService extends Service {
 
     
     private void createNotificationChannel() {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                NotificationChannel channel = new NotificationChannel(
-                    CHANNEL_ID,
-                    CHANNEL_NAME,
-                    NotificationManager.IMPORTANCE_LOW
-                );
-                channel.setDescription(CHANNEL_DESCRIPTION);
-                channel.setShowBadge(false);
-                channel.setSound(null, null);
-                channel.enableVibration(false);
-                
-                NotificationManager notificationManager = getSystemService(NotificationManager.class);
-                if (notificationManager != null) {
-                    notificationManager.createNotificationChannel(channel);
-                    Log.d(TAG, "Notification channel created successfully");
-                }
-            }
-        } catch (Exception e) {
-            Log.e(TAG, "Failed to create notification channel: " + e.getMessage(), e);
-        }
+        // v1.0.176: the shared IMPORTANCE_MIN channel ("cloneme_running").
+        HostForegroundNotification.ensureChannel(this);
     }
 
     
@@ -117,16 +101,10 @@ public class DaemonService extends Service {
 
     
     private Notification createNotification() {
+        // v1.0.176: the shared notification - same id/channel/content as
+        // KeepAliveService and ProxyService, so only one entry is shown.
         try {
-            NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
-                .setContentTitle("BlackBox Core")
-                .setContentText("Core services are running")
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
-                .setOngoing(true)
-                .setAutoCancel(false);
-            
-            return builder.build();
+            return HostForegroundNotification.build(this, true);
         } catch (Exception e) {
             Log.e(TAG, "Failed to create notification: " + e.getMessage(), e);
             return null;
@@ -146,17 +124,15 @@ public class DaemonService extends Service {
             Log.i(TAG, "DaemonInnerService -> onStartCommand");
             
             try {
-                
-                NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-                if (nm != null) {
-                    nm.cancel(NOTIFY_ID);
-                    Log.d(TAG, "Notification cancelled successfully");
-                }
-                
-                
+                // v1.0.176: do NOT cancel NOTIFY_ID here any more. That id
+                // is now the single shared host foreground notification;
+                // cancelling it would also remove the entry that
+                // KeepAliveService and the guest stub services rely on.
+                // The daemon keeps its foreground state via DaemonService's
+                // own startForeground() with the same shared notification.
                 stopSelf();
                 return START_NOT_STICKY;
-                
+
             } catch (Exception e) {
                 Log.e(TAG, "Error in DaemonInnerService: " + e.getMessage(), e);
                 stopSelf();

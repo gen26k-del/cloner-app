@@ -21,8 +21,15 @@ class ShortcutLaunchActivity : Activity() {
         }
         CoroutineScope(Dispatchers.IO).launch {
             val result = Engine.current.launchClone(pkg, userId)
+            if (result.isSuccess) {
+                // v1.0.176: health marker (positive signal) - see
+                // HealthMarkers.
+                runCatching {
+                    HealthMarkers.noteEvent(this@ShortcutLaunchActivity, "launch_ok", pkg)
+                }
+            }
             if (result.isFailure) {
-                val msg = result.exceptionOrNull()?.message ?: "চালু করা যায়নি"
+                val msg = result.exceptionOrNull()?.message ?: "Could not launch"
                 runOnUiThread {
                     Toast.makeText(this@ShortcutLaunchActivity, msg, Toast.LENGTH_LONG).show()
                 }

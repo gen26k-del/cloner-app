@@ -158,7 +158,7 @@ private val BrandDeepBlue = Color(0xFF14337A)
 
 // v1.0.117: ApplicationExitInfo.reason-এর নাম — death watcher (GONE-এর
 // মুহূর্তে) আর রিপোর্ট (দেরিতে) দুই জায়গায় একই ম্যাপিং।
-private fun exitReasonName(reason: Int): String = when (reason) {
+fun exitReasonName(reason: Int): String = when (reason) {
     0 -> "UNKNOWN"; 1 -> "EXIT_SELF"; 2 -> "SIGNALED"
     3 -> "LOW_MEMORY"; 4 -> "CRASH"; 5 -> "ANR"
     6 -> "INIT_FAILURE"; 7 -> "PERMISSION_CHANGE"
@@ -323,7 +323,7 @@ fun pickLauncherActivity(
 // ভুল অ্যাক্টিভিটি (যেমন PlayCoreDialogWrapperActivity) তুলে নেয়, আর
 // তখন ট্রেসে ভুল নাম খুঁজে "অ্যাক্টিভিটি শুরু হয়নি" বলে — যদিও আসল
 // অ্যাক্টিভিটি চলেছিল। হোস্ট PM alias-এর targetActivity জানে।
-private fun resolveTraceActivityClass(
+fun resolveTraceActivityClass(
     ctx: Context,
     intentClass: String?,
     pkg: String,
@@ -340,7 +340,7 @@ private fun resolveTraceActivityClass(
     return fallback?.let { if (it.name.startsWith(".")) pkg + it.name else it.name }
 }
 
-private fun readSavedClones(ctx: Context): MutableSet<String> =
+fun readSavedClones(ctx: Context): MutableSet<String> =
     ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         .getStringSet(KEY_CLONES, emptySet())?.toMutableSet() ?: mutableSetOf()
 
@@ -691,11 +691,11 @@ fun ClonerAppScreen() {
                 kotlinx.coroutines.delay(2000)
             }
             val out = buildString {
-                append("সময়: ${java.util.Date()}\n")
-                append("Chrome ফোরগ্রাউন্ড নোটিফিকেশন দেখা গেছে: ")
-                append(if (seen) "হ্যাঁ ($firstSeenAt)\n" else "না (৩০ সেকেন্ডে একবারও না)\n")
+                append("Time: ${java.util.Date()}\n")
+                append("Chrome Foreground notification seen: ")
+                append(if (seen) "Yes ($firstSeenAt)\n" else "No (not once in 30 seconds)\n")
                 val list = runCatching { nm.activeNotifications }.getOrNull() ?: emptyArray()
-                append("সক্রিয় নোটিফিকেশন: ${list.size}টি\n")
+                append("Active notifications: ${list.size}\n")
                 for (sb in list) {
                     val title = runCatching {
                         sb.notification.extras.getString(android.app.Notification.EXTRA_TITLE)
@@ -726,7 +726,7 @@ fun ClonerAppScreen() {
                     if (old.isNotEmpty()) lines.append(old.joinToString("\n") + "\n")
                 }
             }
-            lines.append("সময়: ${java.util.Date()}\n")
+            lines.append("Time: ${java.util.Date()}\n")
             var lastSeen = mapOf<Int, String>()
             var browserPid = -1
             var sawAny = false
@@ -814,6 +814,10 @@ fun ClonerAppScreen() {
                 busyClone = null
                 result.onFailure { toast(it.message ?: "Couldn't launch") }
                 result.onSuccess {
+                    // v1.0.176: health marker - a successful launch is
+                    // the positive signal that can later close an open
+                    // guest_crash / guest_death category for this pkg.
+                    runCatching { HealthMarkers.noteEvent(ctx, "launch_ok", clone.pkg) }
                     // v1.0.98: ফোরগ্রাউন্ড নোটিফিকেশন আসলে পোস্ট হলো কিনা যাচাই শুরু করো।
                     startFgsCheck()
                     // v1.0.106: মৃত্যুর নজরদারি শুরু করো।
@@ -896,596 +900,16 @@ fun ClonerAppScreen() {
         val cloneList = clones.toList()
         val gms = gmsState
         scope.launch(Dispatchers.IO) {
-            val sb = StringBuilder()
-            val ver = runCatching {
-                ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
-            }.getOrDefault("?")
-            sb.append("=== CloneMe স্মার্ট রিপোর্ট ===\n")
-            sb.append("সময়: ${java.util.Date()}\nভার্সন: $ver\n")
-            sb.append("ইঞ্জিন: ${if (Engine.current.isReady()) "চালু" else "বন্ধ"}\n")
-            sb.append("GMS: $gms\n")
-            // বাইরের স্টোরেজ যাচাই (আগে /dev/null পাওয়া গিয়েছিল)
-            val ext = runCatching { ctx.getExternalFilesDir(null) }.getOrNull()
-            sb.append("বাইরের স্টোরেজ: ${ext?.absolutePath ?: "null (পাওয়া যায়নি)"}\n")
-            if (ext != null && ext.absolutePath.startsWith("/dev/null")) {
-                sb.append("⚠️ সতর্কতা: বাইরের স্টোরেজ পাথ /dev/null — ভুল!\n")
-            }
-            val pm = BlackBoxCore.getBPackageManager()
-            val trace = runCatching {
-                java.io.File(ctx.cacheDir, "init_trace.txt")
-                    .takeIf { it.exists() }?.readText().orEmpty()
-            }.getOrDefault("")
-            val traceTail = trace.takeLast(1500)
-            val verdicts = mutableListOf<String>()
-            if (cloneList.isEmpty()) {
-                sb.append("\nকোনো ক্লোন নেই।\n")
-            }
-            for (clone in cloneList) {
-                val pkg = clone.pkg
-                sb.append("\n--- ক্লোন: $pkg (user ${clone.userId}) ---\n")
-                val installed = runCatching {
-                    BlackBoxCore.get().isInstalled(pkg, clone.userId)
-                }.getOrDefault(false)
-                sb.append("ইনস্টল: ${if (installed) "হ্যাঁ" else "না"}\n")
-                val intent = runCatching {
-                    pm.getLaunchIntentForPackage(pkg, clone.userId)
-                }.getOrNull()
-                sb.append("লঞ্চ intent: ${intent?.component?.className ?: "null (মেলে না)"}\n")
-                val pkgInfo = runCatching {
-                    pm.getPackageInfo(
-                        pkg,
-                        android.content.pm.PackageManager.GET_ACTIVITIES,
-                        clone.userId
-                    )
-                }.getOrNull()
-                val target = pickLauncherActivity(pkgInfo?.activities)
-                // আসল অ্যাক্টিভিটি: intent-এর কম্পোনেন্ট (alias হলে তার
-                // target) — pickLauncherActivity শুধু ফলব্যাক, কারণ
-                // ভার্চুয়াল activities তালিকায় alias থাকে না।
-                var clsName: String? = resolveTraceActivityClass(
-                    ctx, intent?.component?.className, pkg, target
-                )
-                var aiFound = false
-                if (clsName != null) {
-                    sb.append("মূল অ্যাক্টিভিটি: $clsName\n")
-                    aiFound = runCatching {
-                        pm.getActivityInfo(
-                            android.content.ComponentName(pkg, clsName),
-                            0,
-                            clone.userId
-                        ) != null
-                    }.getOrDefault(false)
-                    sb.append("কম্পোনেন্ট রেজোলভারে: ${if (aiFound) "আছে" else "নেই"}\n")
-                } else {
-                    sb.append("মূল অ্যাক্টিভিটি: পাওয়া যায়নি\n")
-                }
-                val libDir = runCatching { BEnvironment.getAppLibDir(pkg) }.getOrNull()
-                val sos = libDir?.listFiles { f -> f.name.endsWith(".so") }
-                    ?.map { it.name } ?: emptyList()
-                sb.append("নেটিভ লাইব্রেরি: ${if (sos.isEmpty()) "নেই" else sos.size.toString() + "টি — " + sos.take(5).joinToString(", ")}\n")
-                if (pkg == "com.android.chrome") {
-                    sb.append("libchrome.so: ${if (sos.contains("libchrome.so")) "আছে" else "নেই"}\n")
-                }
-                val v = when {
-                    !installed -> "ইনস্টল হয়নি"
-                    intent == null && !aiFound -> "কম্পোনেন্ট রেজোলভারে নেই — ইনস্টল/রেজিস্ট্রেশন সমস্যা"
-                    intent == null && aiFound -> "লঞ্চ intent মেলে না, কিন্তু কম্পোনেন্ট আছে — ফলব্যাক লঞ্চ ব্যবহার হচ্ছে"
-                    else -> "লঞ্চ intent ঠিক আছে"
-                }
-                sb.append("রায়: $v\n")
-                verdicts.add("$pkg: $v")
-                // ট্রেস বিশ্লেষণ — পুরো ট্রেস খুঁজো (শুধু শেষাংশ নয়),
-                // নইলে আগের অ্যাপগুলোকে ভুল করে "bind হয়নি" বলা হয়।
-                if (trace.isNotEmpty()) {
-                    val hasBind = trace.contains("handleBindApplication done: $pkg")
-                    val hasBindStart = trace.contains("handleBindApplication start: $pkg")
-                    val hasCreateStart = clsName != null &&
-                        trace.contains("callActivityOnCreate start: $clsName")
-                    val hasCreateDone = clsName != null &&
-                        trace.contains("callActivityOnCreate done: $clsName")
-                    val hasResume = clsName != null &&
-                        trace.contains("callActivityOnResume: $clsName")
-                    // v1.0.142: প্যাকেজ-স্তরের প্রমাণ — alias-এর আসল ক্লাস নাম
-                    // মিলাতে না পারলেও ওই প্যাকেজের কোনো অ্যাক্টিভিটি resume
-                    // হলেই অ্যাপ চলেছে (Meta অ্যাপে ভুল রায় এড়াতে)।
-                    val hasResumePkg = trace.contains("callActivityOnResume: $pkg.")
-                    val t = when {
-                        !hasBind && !hasBindStart -> "ট্রেস: এই বিল্ডে bind শুরুই হয়নি — অ্যাপটা এই বিল্ডে চালু করা হয়নি"
-                        !hasBind -> "ট্রেস: bind শুরু হয়েছিল কিন্তু শেষ হয়নি — bind-এর মাঝখানে প্রসেস মারা গেছে"
-                        hasCreateStart && !hasCreateDone -> "ট্রেস: onCreate শুরু হয়েছে কিন্তু শেষ হয়নি — onCreate-এ আটকে/ক্র্যাশ"
-                        hasCreateDone && !hasResume && !hasResumePkg -> "ট্রেস: onCreate শেষ হয়েছে কিন্তু onResume হয়নি — অ্যাক্টিভিটি বন্ধ হয়ে গেছে"
-                        hasResume || hasResumePkg -> "ট্রেস: onResume হয়েছে — অ্যাক্টিভিটি চালু হয়েছিল"
-                        else -> "ট্রেস: bind হয়েছে, কিন্তু অ্যাক্টিভিটি শুরু হয়নি"
-                    }
-                    sb.append("$t\n")
-                    verdicts.add("$pkg ট্রেস: $t")
-                }
-            }
-            val crashes = ctx.cacheDir.listFiles { f ->
-                f.name.startsWith("last_crash") && f.name.endsWith(".txt")
-            }?.sortedByDescending { it.lastModified() }?.take(3) ?: emptyList()
-            sb.append("\n--- ক্র্যাশ রিপোর্ট (সবগুলোর পুরো লেখা) ---\n")
-            if (crashes.isEmpty()) {
-                sb.append("কোনো জাভা ক্র্যাশ রিপোর্ট নেই (নেটিভ ক্র্যাশ হলে রিপোর্ট থাকে না)\n")
-            } else {
-                for (f in crashes) {
-                    // শুধু প্রথম লাইন নয় — পুরো ক্র্যাশের লেখা দাও, যাতে এক রিপোর্টেই
-                    // সব সমস্যার কারণ দেখা যায় (প্রতি ফাইলে প্রথম 2500 অক্ষর)
-                    sb.append("\n[${f.name}]\n")
-                    sb.append(f.readText().take(2500))
-                    sb.append("\n")
-                }
-            }
-            sb.append("\n=== সারাংশ ===\n")
-            if (verdicts.isEmpty()) {
-                sb.append("কোনো ক্লোন নেই — প্রথমে একটি অ্যাপ ক্লোন করো।\n")
-            } else {
-                sb.append(verdicts.joinToString("\n") + "\n")
-            }
-            // v1.0.153: সবচেয়ে দরকারি ডায়াগনসিস অংশগুলো সারাংশের
-            // ঠিক পরেই — লম্বা ক্র্যাশ/মৃত্যু অংশগুলোর আগে। আগে এগুলো
-            // রিপোর্টের একদম শেষে থাকত, আর পুরনো take(20000) সীমায়
-            // রিপোর্ট PushTrace-এর মাঝখানে কেটে যেত (v1.0.152-এর
-            // রিপোর্ট "Pu"-তে থেমেছিল) — তাই কপি আংশিক হলেও এই
-            // অংশগুলো এখন সবার আগে পৌঁছায়।
-            // MainStall / MainStallStack: হোস্ট মেইন থ্রেড আটকে থাকার
-            // সময়কাল আর সেই মুহূর্তের স্ট্যাক ফ্রেম (v1.0.150/152)।
-            val mainStallAll = trace.lines().filter { it.contains("MainStall:") }
-            val mainStallStackAll = trace.lines().filter { it.contains("MainStallStack:") }
-            sb.append("\n--- MainStall / MainStallStack (আলাদা অংশ) ---\n")
-            sb.append("MainStall: মোট " + mainStallAll.size + "টি লাইন\n")
-            if (mainStallAll.isNotEmpty()) sb.append(mainStallAll.takeLast(10).joinToString("\n") + "\n")
-            sb.append("MainStallStack: মোট " + mainStallStackAll.size + "টি লাইন\n")
-            // v1.0.165: পুরো রিপোর্ট এক পেস্টে ধরাতে শেষ ৬টি স্যাম্পলই
-            // দেখাও (আগে: শেষ ৩০ লাইন)। স্যাম্পল শুরু হয় "== sample"
-            // হেডার লাইনে; প্রথম হেডারের আগের ফ্রেমগুলো আগের
-            // স্যাম্পলের (হেডারবিহীন প্রথম স্যাম্পলের) অংশ।
-            if (mainStallStackAll.isNotEmpty()) {
-                val headerIdx165 = mainStallStackAll.indices.filter {
-                    mainStallStackAll[it].contains("== sample")
-                }
-                val segCount165 = headerIdx165.size + 1
-                val firstKept165 = maxOf(0, segCount165 - 6)
-                val start165 = if (firstKept165 == 0) 0 else headerIdx165[firstKept165 - 1]
-                val shownStack165 = mainStallStackAll.drop(start165)
-                sb.append("MainStallStack: শেষ " + (segCount165 - firstKept165) + "টি স্যাম্পল দেখানো হলো (" + shownStack165.size + "টি লাইন)\n")
-                sb.append(shownStack165.joinToString("\n") + "\n")
-            }
-            // v1.0.165: হোস্ট মেইন প্রসেসের নিজের stall — ClonerApp-র
-            // HostStall watchdog (শুধু main প্রসেসে, 2s threshold,
-            // পুরো stack + হোস্টের foreground activity)। পুরনো
-            // MainStall watchdog সব প্রসেসে চললেও হোস্টে তার জাল
-            // মোটা ছিল (4s/3s) — ডায়ালগ দেখা গেলেও লাইন নাও
-            // লেখা হতে পারত (.164-এর ফাঁক)।
-            val hostStallAll = trace.lines().filter { it.contains("HostStall:") }
-            sb.append("\n--- HostStall (আলাদা অংশ) ---\n")
-            sb.append("HostStall: মোট " + hostStallAll.size + "টি লাইন\n")
-            if (hostStallAll.isNotEmpty()) sb.append(hostStallAll.takeLast(60).joinToString("\n") + "\n")
-            // v1.0.165: সিস্টেমের নিজের ANR রেকর্ড — কোন প্রসেস
-            // (main / :black / :pN) আসলেই ANR খেয়েছে তার প্রমাণ।
-            // ANR ডায়ালগে সব প্রসেসেই একই প্যাকেজ-নাম ("CloneMe")
-            // দেখায়, তাই ডায়ালগ দেখে প্রসেস চেনা যায় না — এই
-            // রেকর্ডই নাম ধরে বলে দেয়। নিচের সাধারণ মৃত্যু-রেকর্ড
-            // অংশ (সব reason, শেষ ১০টি) থেকে আলাদা: এখানে শুধু
-            // ANR, শেষ ৫০টি রেকর্ড থেকে ছাঁকা, আর সবচেয়ে নতুন
-            // ANR-টির সিস্টেম ট্রেসের প্রথম অংশ (থাকলে)।
-            sb.append("\n--- AnrExit (সিস্টেম ANR রেকর্ড) ---\n")
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                val anrInfos165 = runCatching {
-                    val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-                    am.getHistoricalProcessExitReasons(ctx.packageName, 0, 50)
-                        .filter { it.reason == android.app.ApplicationExitInfo.REASON_ANR }
-                }.getOrDefault(emptyList<android.app.ApplicationExitInfo>())
-                sb.append("AnrExit: মোট " + anrInfos165.size + "টি ANR রেকর্ড\n")
-                for (info in anrInfos165) {
-                    sb.append("AnrExit: ${java.util.Date(info.timestamp)} proc=${info.processName} pid=${info.pid} importance=${info.importance} rss=${info.rss}kB desc=${info.description}\n")
-                }
-                val newestAnr165 = anrInfos165.firstOrNull()
-                if (newestAnr165 != null) {
-                    val anrTrace165 = runCatching {
-                        newestAnr165.traceInputStream?.bufferedReader()?.readText()
-                    }.getOrNull()
-                    if (!anrTrace165.isNullOrEmpty()) {
-                        sb.append("AnrExitTrace: সবচেয়ে নতুন ANR (${java.util.Date(newestAnr165.timestamp)}, ${newestAnr165.processName}) — প্রথম ৩০ লাইন:\n")
-                        anrTrace165.lines().take(30).forEach { sb.append("AnrExitTrace: $it\n") }
-                    } else {
-                        sb.append("AnrExitTrace: সিস্টেম ট্রেস পাওয়া যায়নি\n")
-                    }
-                }
-            } else {
-                sb.append("API 30-এর নিচে এই রেকর্ড পাওয়া যায় না।\n")
-            }
-            // v1.0.162: :black startup-এর ধাপভিত্তিক ট্রেস —
-            // SystemCallProvider.onCreate থেকে BlackBoxSystem.startup
-            // -এর প্রতিটি systemReady, PmReady scan/resolver,
-            // BcastReg, PreInstall পর্যন্ত begin/done লাইন। wake-এ
-            // :black মরলে শেষ "done" লাইনটাই বলে দেয় মৃত্যু কোন
-            // ধাপে (যে ধাপের begin আছে কিন্তু done নেই)। একটা পুরো
-            // startup ~২০ লাইন, তাই শেষ ৪০ লাইন = প্রায় দুটো start।
-            val blackStageAll = trace.lines().filter { it.contains("BlackStage:") }
-            sb.append("\n--- BlackStage (আলাদা অংশ) ---\n")
-            // v1.0.165: রিপোর্ট এক পেস্টে ধরাতে শেষ ২টি স্টার্টআপের
-            // লাইনই যথেষ্ট — পুরনো স্টার্টআপগুলো একই ধাপের
-            // পুনরাবৃত্তি। স্টার্টআপ শুরু হয় "startup begin" লাইনে,
-            // সেখান থেকে কাটো যাতে অর্ধেক স্টার্টআপ না আসে।
-            val bsStarts165 = blackStageAll.indices.filter {
-                blackStageAll[it].contains("BlackStage: startup begin")
-            }
-            val bsFrom165 = when {
-                bsStarts165.size >= 2 -> bsStarts165[bsStarts165.size - 2]
-                bsStarts165.size == 1 -> bsStarts165[0]
-                else -> maxOf(0, blackStageAll.size - 40)
-            }
-            val bsShown165 = blackStageAll.drop(bsFrom165)
-            sb.append("BlackStage: মোট " + blackStageAll.size + "টি লাইন — শেষ ২টি স্টার্টআপ দেখানো হলো (" + bsShown165.size + "টি লাইন)\n")
-            if (bsShown165.isNotEmpty()) sb.append(bsShown165.joinToString("\n") + "\n")
-            // v1.0.155: launch timing — guest প্রসেসে activity launch
-            // শুরু (HCallbackProxy) থেকে onResume (AppInstrumentation)
-            // পর্যন্ত সময়। SlowLaunch = 2.5s-এর বেশি লাগা launch;
-            // .154-এর রিপোর্টে ভারী launch (Reels/ভিডিও) আটকানোর
-            // অভিযোগের সরাসরি মাপ এটাই।
-            val launchTimeAll = trace.lines().filter { it.contains("LaunchTime:") }
-            val slowLaunchAll = trace.lines().filter { it.contains("SlowLaunch:") }
-            sb.append("\n--- LaunchTime / SlowLaunch (আলাদা অংশ) ---\n")
-            sb.append("LaunchTime: মোট " + launchTimeAll.size + "টি লাইন\n")
-            if (launchTimeAll.isNotEmpty()) sb.append(launchTimeAll.takeLast(10).joinToString("\n") + "\n")
-            sb.append("SlowLaunch: মোট " + slowLaunchAll.size + "টি লাইন\n")
-            if (slowLaunchAll.isNotEmpty()) sb.append(slowLaunchAll.takeLast(10).joinToString("\n") + "\n")
-            // v1.0.151: পুশ-তদন্তের আলাদা অংশ — পুশ শৃঙ্খলের কোন
-            // ধাপ পর্যন্ত ঘটনা পৌঁছায় তার প্রমাণ। PushRx = raw
-            // C2DM broadcast :black receiver-এ এসেছে; PushBcast =
-            // কোনো guest (যেমন guest GMS) ভেতরে C2DM broadcast
-            // পাঠিয়েছে; PushSvc = FirebaseMessagingService/MQTT
-            // সার্ভিস চালুর চেষ্টা; NotifyChannel = guest তার
-            // notification channel তৈরি করেছে। সব ০ মানে পুশ
-            // ভার্চুয়াল পরিবেশের ভেতরে কোথাও জাগেইনি।
-            // (v1.0.153-তে এই অংশটা রিপোর্টের শেষ থেকে এখানে আনা হলো।)
-            val pushRxAll = trace.lines().filter { it.contains("PushRx:") }
-            val pushBcastAll = trace.lines().filter { it.contains("PushBcast:") }
-            val pushSvcAll = trace.lines().filter { it.contains("PushSvc:") }
-            val notifyChannelAll = trace.lines().filter { it.contains("NotifyChannel:") }
-            sb.append("\n--- PushTrace (আলাদা অংশ) ---\n")
-            sb.append("PushRx: মোট " + pushRxAll.size + "টি লাইন\n")
-            if (pushRxAll.isNotEmpty()) sb.append(pushRxAll.takeLast(10).joinToString("\n") + "\n")
-            sb.append("PushBcast: মোট " + pushBcastAll.size + "টি লাইন\n")
-            if (pushBcastAll.isNotEmpty()) sb.append(pushBcastAll.takeLast(10).joinToString("\n") + "\n")
-            sb.append("PushSvc: মোট " + pushSvcAll.size + "টি লাইন\n")
-            if (pushSvcAll.isNotEmpty()) sb.append(pushSvcAll.takeLast(10).joinToString("\n") + "\n")
-            // v1.0.165: NotifyChannel লাইনগুলো লম্বা আর সংখ্যায় অনেক —
-            // রিপোর্ট ছোট রাখতে প্রথম ১০টি + মোট সংখ্যা (আগে: শেষ ১০টি)।
-            sb.append("NotifyChannel: মোট " + notifyChannelAll.size + "টি লাইন — প্রথম ১০টি দেখানো হলো\n")
-            if (notifyChannelAll.isNotEmpty()) sb.append(notifyChannelAll.take(10).joinToString("\n") + "\n")
-            // v1.0.152: MQTT লাইভনেস — MqttServiceV2-র startService/
-            // stopService (AMS স্তর) আর guest প্রসেসের ভেতরের create/
-            // startCommand/destroy। create→destroy ব্যবধানই সার্ভিসটার
-            // জীবনকাল; ঘন ঘন create = crash-loop।
-            val mqttTraceAll = trace.lines().filter { it.contains("MqttTrace:") }
-            sb.append("MqttTrace: মোট " + mqttTraceAll.size + "টি লাইন\n")
-            if (mqttTraceAll.isNotEmpty()) sb.append(mqttTraceAll.takeLast(10).joinToString("\n") + "\n")
-            // v1.0.159: নোটিফিকেশন-তদন্তের নতুন ধাপগুলো। GmsBind =
-            // guest-এর bindService Google (gms/gsf) সার্ভিসের দিকে —
-            // resolved/outcome সহ (virtual = guest GMS-এ পৌঁছেছে,
-            // failed0 = caller নিঃশব্দে bind-ব্যর্থ পেয়েছে, real =
-            // আসল AMS-এ ফলথ্রু)। FcmReg = c2dm ছাড়া অন্য action-এ
-            // FCM রেজিস্ট্রেশনের broadcast চেষ্টা (target gms /
-            // cloudmessaging / firebase)। GmsSvc = Google প্যাকেজের
-            // সার্ভিসে startService — guest GMS নিজের checkin/GCM
-            // সার্ভিস তোলে কিনা তার প্রমাণ। তিনটাই ০ মানে katana
-            // FCM-এর দিকে কোনো দৃশ্যমান চেষ্টাই করেনি।
-            val gmsBindAll = trace.lines().filter { it.contains("GmsBind:") }
-            sb.append("GmsBind: মোট " + gmsBindAll.size + "টি লাইন\n")
-            if (gmsBindAll.isNotEmpty()) sb.append(gmsBindAll.takeLast(10).joinToString("\n") + "\n")
-            val fcmRegAll = trace.lines().filter { it.contains("FcmReg:") }
-            sb.append("FcmReg: মোট " + fcmRegAll.size + "টি লাইন\n")
-            if (fcmRegAll.isNotEmpty()) sb.append(fcmRegAll.takeLast(10).joinToString("\n") + "\n")
-            val gmsSvcAll = trace.lines().filter { it.contains("GmsSvc:") }
-            sb.append("GmsSvc: মোট " + gmsSvcAll.size + "টি লাইন\n")
-            if (gmsSvcAll.isNotEmpty()) sb.append(gmsSvcAll.takeLast(10).joinToString("\n") + "\n")
-            // v1.0.98: ফোরগ্রাউন্ড নোটিফিকেশন যাচাই — "CloneMe — Chrome
-            // চলছে" নোটিফিকেশনটা আসল সিস্টেমে পোস্ট হয়েছে কিনা। ফলাফল
-            // fgs_check.txt-এ থাকে (ক্লোন চালু করার পর ৩০ সেকেন্ড পোল করা হয়)।
-            sb.append("\n--- ফোরগ্রাউন্ড নোটিফিকেশন যাচাই ---\n")
-            val fgsFile = java.io.File(ctx.cacheDir, "fgs_check.txt")
-            if (fgsFile.exists()) {
-                sb.append(runCatching { fgsFile.readText() }.getOrDefault("পড়া যায়নি").take(1000) + "\n")
-            } else {
-                sb.append("এখনো যাচাই হয়নি — ক্লোন চালু করার পর ৩০ সেকেন্ডের মধ্যে ফলাফল লেখা হয়।\n")
-            }
-            // v1.0.106: মৃত্যুর নজরদারি — ক্লোন চালু হওয়ার পর ১০ মিনিটের
-            // মেমরি/oom নমুনা (death_watch.txt)।
-            sb.append("\n--- মৃত্যুর নজরদারি ---\n")
-            val watchFile = java.io.File(ctx.cacheDir, "death_watch.txt")
-            // v1.0.130: এই স্ন্যাপশটটাই কাঁচা লগও ব্যবহার করবে — ফাইল
-            // আবার পড়লে রিপোর্ট বানানোর মাঝখানে মরা নতুন pid ধরা পড়ে,
-            // যার লাইন logcat ডাম্পে থাকে না (v1.0.129-এর ভুল)।
-            var watchTextSnap = ""
-            if (watchFile.exists()) {
-                // v1.0.114: GONE লাইন (মৃত্যুর মুহূর্তের শেষ মাপসহ) + শেষ
-                // নমুনাগুলো দেখাও — আগের take(4000) শুধু পুরনো অংশ দেখাতো।
-                val watchText = runCatching { watchFile.readText() }.getOrDefault("পড়া যায়নি")
-                watchTextSnap = watchText
-                val goneLines = watchText.lines().filter { it.contains("GONE") || it.contains("EXIT pid=") }.takeLast(10)
-                if (goneLines.isEmpty()) sb.append("GONE লাইন নেই — নজরদারির সময় কোনো প্রসেস উধাও হয়নি।\n")
-                else sb.append("GONE (মৃত্যু):\n" + goneLines.joinToString("\n") + "\n")
-                // v1.0.165: রিপোর্ট ছোট রাখতে শেষ নমুনা 1500→1000 অক্ষর।
-                sb.append("--- শেষ নমুনা ---\n" + watchText.takeLast(1000) + "\n")
-            } else {
-                sb.append("এখনো নজরদারি হয়নি — ক্লোন চালু করলে ১০ মিনিট ধরে নমুনা নেওয়া হয়।\n")
-            }
-            // v1.0.117: সিস্টেমের মৃত্যুর রেকর্ড — রিপোর্ট বানানোর সময়
-            // (মৃত্যুর কয়েক মিনিট পরে) আবার জিজ্ঞেস করো। GONE-এর মুহূর্তে
-            // (v1.0.116) রেকর্ড খালি ছিল — হয় সিস্টেম দেরিতে লেখে, নয়
-            // রাখেই না; দেরিতে জিজ্ঞেস করলে দুটো আলাদা হবে।
-            sb.append("\n--- প্রসেস মৃত্যুর কারণ (সিস্টেম রেকর্ড) ---\n")
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                val exitInfos = runCatching {
-                    val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-                    am.getHistoricalProcessExitReasons(ctx.packageName, 0, 10)
-                }.getOrDefault(emptyList<android.app.ApplicationExitInfo>())
-                if (exitInfos.isEmpty()) {
-                    sb.append("সিস্টেম কোনো মৃত্যুর রেকর্ড রাখেনি (খালি)।\n")
-                } else {
-                    for (info in exitInfos) {
-                        sb.append("${java.util.Date(info.timestamp)} pid=${info.pid} ${info.processName} reason=${exitReasonName(info.reason)} importance=${info.importance} rss=${info.rss}kB desc=${info.description}\n")
-                    }
-                }
-            } else {
-                sb.append("API 30-এর নিচে এই রেকর্ড পাওয়া যায় না।\n")
-            }
-            // v1.0.119: শাটডাউন হুক যাচাই — হুক আসলেই বসেছিল কিনা আর
-            // কখনো জ্বলেছিল কিনা (hook_check.txt)। diag-এর grouping-এ
-            // REGISTERED/FIRED লাইন চাপা পড়ে যায়, তাই আলাদা বিভাগ।
-            sb.append("\n--- শাটডাউন হুক যাচাই ---\n")
-            val hookFile = java.io.File(ctx.cacheDir, "hook_check.txt")
-            if (hookFile.exists()) {
-                sb.append(runCatching { hookFile.readText() }.getOrDefault("পড়া যায়নি").takeLast(1000) + "\n")
-            } else {
-                sb.append("হুক যাচাই ফাইল নেই — কোনো প্রসেসে হুক বসেনি।\n")
-            }
-            // v1.0.120: নেটিভ exit ট্রেস — exit() ডাকলে C++ backtrace
-            // লেখে (exit_trace.txt)। খালি থাকলে মৃত্যু _exit/SIGKILL-ধরনের।
-            sb.append("\n--- নেটিভ exit ট্রেস ---\n")
-            val exitFile = java.io.File(ctx.cacheDir, "exit_trace.txt")
-            if (exitFile.exists()) {
-                // v1.0.125: ব্লক-সচেতন। v1.0.129: শেষ ২টি ব্লকই যথেষ্ট —
-                // সব ব্লকের স্ট্যাক হুবহু এক, আর ৬টি ব্লক রিপোর্ট এত লম্বা
-                // করে যে কাঁচা লগ বিভাগ মেসেজ-সীমায় কাটা পড়ে।
-                val exitRaw = runCatching { exitFile.readText() }.getOrDefault("পড়া যায়নি")
-                val exitLines = exitRaw.lines()
-                val blocks = mutableListOf<MutableList<String>>()
-                var cur: MutableList<String>? = null
-                for (ln in exitLines) {
-                    val isHead = ln.startsWith("===") && ln.contains("pid=")
-                    if (isHead && (cur == null || cur!!.lastOrNull()?.startsWith("=== END EXIT TRACE ===") == true)) {
-                        cur = mutableListOf(); blocks.add(cur)
-                    }
-                    cur?.add(ln)
-                    if (ln.startsWith("=== END EXIT TRACE ===")) cur = null
-                }
-                val tailLines = exitLines.filter { it.contains("TRACER INSTALLED") || it.contains("EXIT HOOKS") }.takeLast(6)
-                val headLine = if (blocks.size > 2) listOf("মোট ${blocks.size}টি exit ব্লক — শেষ ২টি দেখানো হলো (সবগুলোর স্ট্যাক একই রকম)") else emptyList()
-                val exitShown = if (blocks.isNotEmpty()) (headLine + blocks.takeLast(2).flatten() + tailLines).joinToString("\n") else exitRaw.takeLast(2000)
-                // v1.0.165: রিপোর্ট ছোট রাখতে 5000→2500 অক্ষর।
-                sb.append(exitShown.takeLast(2500) + "\n")
-            } else {
-                sb.append("নেটিভ exit ট্রেস ফাইল নেই — কোনো প্রসেস exit() ডাকেনি (বা ট্রেসার বসেনি)।\n")
-            }
-            // ডায়াগনসিস মার্কার — Chromium renderer-এর মৃত্যু/ফিক্সের লাইন
-            // (System linker, child process died, kept alive, RELRO) — ট্রেসের
-            // শেষাংশে না থাকলেও এগুলো দেখা যাবে, যাতে রিপোর্ট পাঠালেই বোঝা যায়
-            // ফিক্স চলেছিল কিনা আর renderer কখন মরল। বিরল লাইনগুলো (setup/
-            // transact) পুরো ট্রেস থেকে নাও — শেষ ২০-এ চাপা পড়ে যায় বলে
-            // v1.0.82-84-তে "relroInfo nulled"/"transact code=" কখনো দেখা যায়নি।
-            val diagKeywords = listOf("SHUTDOWN HOOK", "System linker", "child process died", "kept alive", "RELRO disabled", "isolated rebind", "chromium child RELRO", "linker lookup", "LibraryLoader API", "Linker API", "sUseLinker", "splits:", "SplitCompat", "addDexPath", "probe", "dexElements", "ContextUtils", "loader hierarchy", "RELRO blocked", "relroInfo nulled", "binder wrapped", "setupConnection rewrite failed", "transact code=", "no-sandbox", "IChildProcessArgs fields", "relro null failed", "stopService chromium", "foreground promoted", "foreground promote failed", "fileDescriptorInfos", "in-process-gpu", "KeepChildProcessAfterIPCReset", "CrossClone", "ChromeArgs", "PMCheck", "LAUNCH MISMATCH", "launch assigned", "bindService orphan", "NotifyPost", "NotifyCancel", "MainStall", "MainStallStack", "PushRx", "PushBcast", "PushSvc", "NotifyChannel", "MqttTrace", "BlackWake", "BlackInit", "BlackInitFail", "UnbindSvc", "LaunchTime", "SlowLaunch", "BcastReg", "SvcWait", "HookInit", "GmsBind", "GmsSvc", "FcmReg", "PkgScan", "PmReady", "BlackStage", "PinShortcut", "StopSvcToken", "HostStall", "AnrExit", "BcastTimeout", "JobCap", "NotifyDrop", "NotifyFix", "GuestDeath", "ProxySvc", "ParkTrace", "BcastGate")
-            val rareKeywords = listOf("transact code=", "relroInfo nulled", "RELRO blocked", "no-sandbox", "setupConnection rewrite failed", "IChildProcessArgs fields", "relro null failed", "stopService chromium", "foreground promoted", "foreground promote failed", "fileDescriptorInfos", "in-process-gpu", "KeepChildProcessAfterIPCReset", "CrossClone", "ChromeArgs", "PMCheck", "LAUNCH MISMATCH", "launch assigned", "bindService orphan", "NotifyPost", "NotifyCancel", "MainStall", "MainStallStack", "PushRx", "PushBcast", "PushSvc", "NotifyChannel", "MqttTrace", "BlackWake", "BlackInit", "BlackInitFail", "UnbindSvc", "LaunchTime", "SlowLaunch", "BcastReg", "SvcWait", "HookInit", "GmsBind", "GmsSvc", "FcmReg", "PkgScan", "PmReady", "BlackStage", "PinShortcut", "StopSvcToken", "HostStall", "AnrExit", "BcastTimeout", "JobCap", "NotifyDrop", "NotifyFix", "GuestDeath", "ProxySvc", "ParkTrace", "BcastGate")
-            val rareLines = trace.lines().filter { line -> rareKeywords.any { k -> line.contains(k) } }.takeLast(30)
-            // v1.0.96 রিপোর্ট-স্বাস্থ্য: একই লাইন বারবার আসে (যেমন
-            // "foreground promoted" ২২ বার, শুধু সময়/PID আলাদা) — distinct()
-            // তাতে কাজ হয় না, কারণ সময় আলাদা বলে লাইনগুলো আলাদা স্ট্রিং।
-            // তাই "] "-এর পরের বার্তা দিয়ে গুছিয়ে এক লাইনে count দেখাও
-            // (×N) — জায়গা বাঁচে, "child process died"-এর মতো বিরল লাইন
-            // আর চাপা পড়ে না। শেষের ২০টি আলাদা বার্তা নাও।
-            val diagCandidates = rareLines + trace.lines().filter { line -> diagKeywords.any { k -> line.contains(k) } }.takeLast(20)
-            val diagGrouped = diagCandidates.groupBy { line ->
-                val idx = line.indexOf("] ")
-                if (idx >= 0) line.substring(idx + 2) else line
-            }
-            val diagLines = diagGrouped.entries.toList().takeLast(20).map { (_, lines) ->
-                val first = lines.first()
-                if (lines.size > 1) "$first (×${lines.size})" else first
-            }
-            sb.append("\n--- ডায়াগনসিস লাইন (renderer) ---\n")
-            sb.append(if (diagLines.isEmpty()) "কোনো ডায়াগনসিস লাইন নেই\n" else diagLines.joinToString("\n") + "\n")
-            // v1.0.145: ChromeArgs/CrossClone-এর জন্য আলাদা অংশ — ওপরের
-            // ডায়াগনসিস অংশ শেষ-২০টি গ্রুপ করা বার্তা রাখে বলে এই লাইনগুলো
-            // বারবার চাপা পড়ছিল (v1.0.144-এর তিনটি রিপোর্টের একটিতেও
-            // একটাও ওঠেনি, যদিও setupConnection চলছিল)। এখানে পুরো ট্রেস
-            // থেকে সরাসরি গুনে শেষ ১০টি করে দেখাও — মোট সংখ্যাই বলে দেবে
-            // লাইনটা আদৌ লেখা হয়েছিল কিনা।
-            val chromeArgsAll = trace.lines().filter { it.contains("ChromeArgs:") }
-            val crossCloneAll = trace.lines().filter { it.contains("CrossClone:") }
-            sb.append("\n--- ChromeArgs / CrossClone (আলাদা অংশ) ---\n")
-            sb.append("ChromeArgs: মোট " + chromeArgsAll.size + "টি লাইন\n")
-            if (chromeArgsAll.isNotEmpty()) sb.append(chromeArgsAll.takeLast(10).joinToString("\n") + "\n")
-            sb.append("CrossClone: মোট " + crossCloneAll.size + "টি লাইন\n")
-            if (crossCloneAll.isNotEmpty()) sb.append(crossCloneAll.takeLast(10).joinToString("\n") + "\n")
-            // v1.0.150: নোটিফিকেশন ট্রেসের আলাদা অংশ — কোন clone আদৌ
-            // notify() ডেকেছে কিনা তার প্রমাণ (বিশেষ করে katana:
-            // মালিকের ভাষ্যে Facebook clone-এ নোটিফিকেশন একদমই আসে
-            // না)। NotifyPost মোট ০ মানে ওই clone-এর প্রসেস post-ই
-            // করেনি; লাইন থাকলে post হয়েছে কিন্তু surface হয়নি।
-            val notifyPostAll = trace.lines().filter { it.contains("NotifyPost:") }
-            val notifyCancelAll = trace.lines().filter { it.contains("NotifyCancel:") }
-            sb.append("\n--- NotifyPost / NotifyCancel (আলাদা অংশ) ---\n")
-            sb.append("NotifyPost: মোট " + notifyPostAll.size + "টি লাইন\n")
-            if (notifyPostAll.isNotEmpty()) sb.append(notifyPostAll.takeLast(10).joinToString("\n") + "\n")
-            sb.append("NotifyCancel: মোট " + notifyCancelAll.size + "টি লাইন\n")
-            if (notifyCancelAll.isNotEmpty()) sb.append(notifyCancelAll.takeLast(10).joinToString("\n") + "\n")
-            // v1.0.165: PinShortcut / StopSvcToken — .163/.164 পপআপ
-            // ফিক্সের প্রমাণ এই লাইনগুলোতেই, কিন্তু আগে এরা শুধু
-            // grouped ডায়াগনসিস অংশে চাপা পড়ত (আর রিপোর্ট লম্বা
-            // বলে পেস্ট সেখানে পৌঁছাতই না)। এখন আলাদা অংশে মোট
-            // সংখ্যা + শেষ ১০টি করে।
-            val pinShortcutAll = trace.lines().filter { it.contains("PinShortcut:") }
-            val stopSvcTokenAll = trace.lines().filter { it.contains("StopSvcToken:") }
-            sb.append("\n--- PinShortcut / StopSvcToken (আলাদা অংশ) ---\n")
-            sb.append("PinShortcut: মোট " + pinShortcutAll.size + "টি লাইন\n")
-            if (pinShortcutAll.isNotEmpty()) sb.append(pinShortcutAll.takeLast(10).joinToString("\n") + "\n")
-            sb.append("StopSvcToken: মোট " + stopSvcTokenAll.size + "টি লাইন\n")
-            if (stopSvcTokenAll.isNotEmpty()) sb.append(stopSvcTokenAll.takeLast(10).joinToString("\n") + "\n")
-            // টম্বস্টোন ফ্রেম: renderer SIGSEGV-র কল স্ট্যাক — কোন ফাংশনে
-            // মরলো বোঝার একমাত্র সূত্র। লগ ভিউ ফ্রেমগুলো কেটে ফেলে, তাই
-            // রিপোর্টেই ধরো (সংক্ষিপ্ত আকারে: ফ্রেম নম্বর, pc, লাইব্রেরি)।
-            var deathLog = ""
-            var rawWindow = ""
-            var browserWindow = ""
-            val tombstone = runCatching {
-                // v1.0.92: সময়-সীমা logcat — v1.0.91-তে -t 5000 (লাইন-সীমা)
-                // Chrome-এর verbose লগে মাত্র কয়েক সেকেন্ড ধরে; মৃত্যুর ৫১
-                // সেকেন্ড পরের রিপোর্টে উইন্ডো পেরিয়ে গেছে, তাই "মৃত্যুর লগ"
-                // একদম খালি ছিল। এখন রিপোর্টের ৩ মিনিট আগের সময় থেকে সব
-                // লাইন নাও — যত লাইনই হোক, keyword ফিল্টার আউটপুট ছোট রাখবে।
-                // Locale.US জরুরি — ডিফল্ট locale-এ সংখ্যা বাংলা হলে logcat
-                // সময় পার্স করতে পারবে না। খালি এলে লাইন-সীমায় ফিরে যাও।
-                val cal = java.util.Calendar.getInstance()
-                cal.add(java.util.Calendar.MINUTE, -3)
-                val since = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US).format(cal.time)
-                val proc = Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-t", since))
-                var logOut = proc.inputStream.bufferedReader().readText()
-                proc.waitFor()
-                if (logOut.isBlank()) {
-                    val proc2 = Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-t", "5000"))
-                    logOut = proc2.inputStream.bufferedReader().readText()
-                    proc2.waitFor()
-                }
-                // v1.0.91: মৃত্যুর লগ আরও চওড়া — v1.0.90-তে মৃত্যুর কোনো লাইন
-                // আসেনি (VM exiting / has died / killed কিছুই না), অথচ ৫টি
-                // child মরেছে। দুটি ফাঁক ধরা পড়েছে: (১) "Killing" (LMK/
-                // ActivityManager-এর কিল) keyword-এ ছিল না — "killed" দিয়ে
-                // "Killing" ধরা যায় না; (২) ব্রাউজারের নিজের চোখে মৃত্যুটা
-                // ("Render process exited") ধরা হয়নি। তাই keyword বাড়ানো
-                // হলো, উইন্ডো 3000→5000, লাইন 25→40।
-                val deathKeys = listOf("VM exiting", "has died", "win death",
-                    "lowmemorykiller", "Force finishing", "stopService chromium",
-                    "onDestroy chromium", "ChildProcessService", "Aw, Snap",
-                    "fatal signal", "SIGSYS", "seccomp", "killed",
-                    "Render process", "exited with", "terminated", "crashed",
-                    "ChildProcessLauncher", "RenderProcessHost", "Killing",
-                    "low memory", "renderer process", "onServiceDisconnected",
-                    "child process died",
-                    "cr_LibraryLoader", "cr_ChildProcess", "cr_Mojo",
-                    "ChildProcessMain", "ContentMain", "FATAL:",
-                    "CHECK failed", "dlopen failed", "Failed to load native",
-                    "OnDisconnected", "setupConnection", "consumeRelroLibInfo",
-                    "SharedRelro", "ActivityManagerStub", "setPriority",
-                    "setProcessImportant", "Linker",
-                    "Mojo", "NodeChannel", "handshake", "BinderBox",
-                    "binderBox", "onConnectionError", "ConnectionError",
-                    "ERROR:", "mojo", "RendererMain", "RenderThread")
-                // v1.0.96 রিপোর্ট-স্বাস্থ্য: "Creating new ChildProcessService"
-                // লাইনটাই deathKeys-এ ("ChildProcessService") ধরা পড়ে —
-                // v1.0.95-র রিপোর্টে ১৮টি একই লাইন মৃত্যুর লগ ভরে দিয়েছিল,
-                // আসল খুনি দেখা যায়নি। এখন ওগুলো বাদ দিয়ে শুধু সংখ্যা দেখাও।
-                val deathMatched = logOut.lines().filter { line ->
-                    deathKeys.any { line.contains(it, ignoreCase = true) }
-                }
-                val creatingCount = deathMatched.count { it.contains("Creating new ChildProcessService") }
-                // v1.0.165: রিপোর্ট ছোট রাখতে মৃত্যুর লগ 40→20 লাইন।
-                val deathLines = deathMatched.filterNot { it.contains("Creating new ChildProcessService") }.takeLast(20)
-                val deathSummary = if (creatingCount > 0)
-                    listOf("ChildProcessService নতুন তৈরি: ${creatingCount} বার — renderer বারবার নতুন করে তৈরি হচ্ছে (churn); উপরের লাইনগুলোতেই আসল মৃত্যুর কারণ খুঁজতে হবে")
-                else emptyList()
-                deathLog = (deathSummary + deathLines).joinToString("\n")
-                // v1.0.128: শেষ মৃত প্রসেসের কাঁচা লগ — keyword ফিল্টার
-                // যা ধরতে পারে না (যেমন নেটিভ "chromium" ট্যাগের লাইন) তা
-                // দেখতে, শেষ GONE pid-এর সব লাইন ফিল্টার ছাড়াই নাও।
-                rawWindow = runCatching {
-                    val wText = watchTextSnap
-                    // v1.0.129: _exit ব্লক আছে এমন শেষ pid-কেই লক্ষ্য করো
-                    // (GONE pid অনেক সময় LOW_MEMORY-তে মরা প্রসেস হয়)।
-                    val xText = runCatching { java.io.File(ctx.cacheDir, "exit_trace.txt").readText() }.getOrDefault("")
-                    val exitPid = Regex("=== .*pid=(\\d+)").findAll(xText).lastOrNull()?.groupValues?.get(1)
-                    val gonePid = exitPid ?: Regex("GONE pid=(\\d+)").findAll(wText).lastOrNull()?.groupValues?.get(1)
-                    // v1.0.165: রিপোর্ট ছোট রাখতে কাঁচা লগ 40→20 লাইন।
-                    if (gonePid == null) "" else logOut.lines().filter { line ->
-                        val parts = line.split(Regex("\\s+"))
-                        parts.size > 3 && parts[2] == gonePid
-                    }.takeLast(20).joinToString("\n")
-                }.getOrDefault("")
-                // v1.0.139: ব্রাউজার প্রসেসের কাঁচা লগ — renderer মরার
-                // মুহূর্তে ব্রাউজার কী বলেছে (RPH teardown? channel error?
-                // কিছুই না?) — J.N.V মৃত্যুর কারণ নামার একমাত্র সূত্র।
-                // ব্রাউজার pid: death-watch-এর শেষ browserPid; না থাকলে
-                // /proc স্ক্যান (cmdline == "com.android.chrome")।
-                browserWindow = runCatching {
-                    val wText = watchTextSnap
-                    val bPid = Regex("browserPid=(\\d+)").findAll(wText).lastOrNull()?.groupValues?.get(1)
-                        ?: runCatching {
-                            java.io.File("/proc").listFiles()
-                                ?.filter { it.name.all { c -> c.isDigit() } }
-                                ?.firstOrNull { dir ->
-                                    val b = java.io.File(dir, "cmdline").readBytes()
-                                    val n = b.indexOf(0)
-                                    b.copyOf(if (n >= 0) n else b.size).toString(Charsets.UTF_8) == "com.android.chrome"
-                                }?.name
-                        }.getOrNull()
-                    // v1.0.165: রিপোর্ট ছোট রাখতে ব্রাউজার লগ 30→20 লাইন।
-                    if (bPid == null) "" else logOut.lines().filter { line ->
-                        val parts = line.split(Regex("\\s+"))
-                        parts.size > 3 && parts[2] == bPid
-                    }.takeLast(20).joinToString("\n")
-                }.getOrDefault("")
-                val frameRe = Regex("#(\\d+) pc ([0-9a-f]+)")
-                val offRe = Regex("\\(offset 0x[0-9a-f]+\\)")
-                val allFrames = logOut.lines().filter { frameRe.containsMatchIn(it) }
-                // সবচেয়ে সাম্প্রতিক টম্বস্টোনটাই নাও — আগের টম্বস্টোনের লেজ
-                // (#96/#97) মিশে যাওয়া ঠেকাতে শেষ "#00 pc" লাইন থেকে শুরু করো।
-                val lastZero = allFrames.indexOfLast { it.contains("#00 pc ") }
-                val recent = if (lastZero >= 0) allFrames.subList(lastZero, allFrames.size) else allFrames
-                val frames = recent.mapNotNull { line ->
-                    val m = frameRe.find(line) ?: return@mapNotNull null
-                    val lib = runCatching {
-                        val afterBang = line.substringAfterLast('!', "")
-                        if (afterBang.isNotEmpty()) afterBang.substringBefore(' ').substringBefore('(')
-                        else line.substringAfterLast('/').substringBefore(' ').substringBefore('(')
-                    }.getOrDefault("?")
-                    val off = offRe.find(line)?.value ?: ""
-                    "#${m.groupValues[1]} pc ${m.groupValues[2]} $lib $off".trim()
-                }.takeLast(40)
-                // BuildId: #00 ফ্রেমের লাইন থেকেই নাও (libchrome.so-র) — পুরো
-                // logcat-এর শেষ BuildId লাইন অন্য লাইব্রেরির (যেমন libc.so-র) হয়।
-                val buildId = recent.firstOrNull()
-                    ?.substringAfter("BuildId:", "")?.trim()?.substringBefore(")")?.take(40).orEmpty()
-                // v1.0.136: SIGTRAP tombstone-এর Abort message লাইন — কোন CHECK
-                // ফেল করেছে, সেটা নাম ধরে বলার একমাত্র সূত্র (সিম্বল ছাড়া)।
-                // logcat-এ tombstone-এর "Abort message: '...'" লাইন থাকে।
-                val abortMsg = logOut.lines().filter { it.contains("Abort message") }.lastOrNull()?.trim().orEmpty()
-                if (frames.isEmpty() && abortMsg.isEmpty()) "" else (if (buildId.isEmpty()) "" else "BuildId: $buildId\n") + (if (abortMsg.isEmpty()) "" else "Abort: $abortMsg\n") + frames.joinToString("\n")
-            }.getOrDefault("")
-            sb.append("\n--- টম্বস্টোন ফ্রেম (renderer টম্বস্টোন) ---\n")
-            sb.append(if (tombstone.isEmpty()) "কোনো টম্বস্টোন ফ্রেম পাওয়া যায়নি\n" else tombstone + "\n")
-            sb.append("\n--- মৃত্যুর লগ ---\n")
-            sb.append(if (deathLog.isEmpty()) "মৃত্যুর কোনো লগ পাওয়া যায়নি\n" else deathLog + "\n")
-            sb.append("\n--- শেষ মৃত প্রসেসের কাঁচা লগ ---\n")
-            sb.append(if (rawWindow.isEmpty()) "কাঁচা লগ নেই\n" else rawWindow + "\n")
-            sb.append("\n--- ব্রাউজার প্রসেসের লগ ---\n")
-            sb.append(if (browserWindow.isEmpty()) "ব্রাউজার প্রসেসের লগ পাওয়া যায়নি\n" else browserWindow + "\n")
-            sb.append("\n--- ট্রেস (শেষাংশ) ---\n")
-            sb.append(if (traceTail.isEmpty()) "ট্রেস নেই\n" else traceTail + "\n")
-            // v1.0.153: কাটা পড়ার আসল কারণ ছিল এখানকার take(20000)
-            // সীমা — রিপোর্ট ~২০ হাজার অক্ষর পেরোলেই PushTrace অংশের
-            // মাঝখানে ("Pu"-তে) থেমে যেত (v1.0.152-এর ডিভাইস রিপোর্টে
-            // প্রমাণিত)। এখন পুরো লেখাটাই ডায়ালগে যায়, আর একই লেখা
-            // বাইরের ফোল্ডারে smart_report.txt হিসেবেও লেখা হয় —
-            // ডায়ালগ/কপিতে কিছু কাটা পড়লেও ফাইলটা সবসময় পুরো থাকে।
-            val fullReport = sb.toString()
+            // v1.0.176: রিপোর্ট বানানোর আসল কাজ এখন SmartReport.kt-র
+            // buildSmartReportText()-এ (অটো-আপলোডও একই লেখা ব্যবহার করে)।
+            val fullReport = buildSmartReportText(ctx, cloneList, gms)
             val savedToFile = runCatching {
                 val dir = ctx.getExternalFilesDir(null) ?: return@runCatching false
                 java.io.File(dir, "smart_report.txt").writeText(fullReport)
                 true
             }.getOrDefault(false)
             val noteLine = if (savedToFile)
-                "📄 পুরো রিপোর্টটি smart_report.txt নামে অ্যাপের ফোল্ডারে সেভ করা হয়েছে — ওই ফাইলটা শেয়ার করলেই পুরো রিপোর্ট পাওয়া যাবে।\n\n"
+                "\uD83D\uDCC4 The full report has been saved as smart_report.txt in the app folder - share that file to get the full report।\n\n"
             else ""
             withContext(Dispatchers.Main) { reportText = noteLine + fullReport }
         }
@@ -1908,6 +1332,10 @@ fun ClonerAppScreen() {
                             DropdownMenuItem(
                                 text = { Text("Re-check All") },
                                 onClick = { menuOpen = false; checkupDialogOpen = true; runFullCheckup(recheckAll = true) }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Check for updates") },
+                                onClick = { menuOpen = false; UpdateChecker.checkManual(ctx) }
                             )
                         }
                     }
@@ -2447,7 +1875,7 @@ fun HeaderCard(cloneCount: Int) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Image(
                 painter = painterResource(id = R.drawable.app_logo),
-                contentDescription = "লোগো",
+                contentDescription = "Logo",
                 modifier = Modifier
                     .size(64.dp)
                     .clip(RoundedCornerShape(16.dp))
@@ -2461,7 +1889,7 @@ fun HeaderCard(cloneCount: Int) {
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    "এক ফোনে দুটো অ্যাকাউন্ট",
+                    "Two accounts on one phone",
                     color = Color.White.copy(alpha = 0.85f),
                     fontSize = 13.sp
                 )
@@ -2473,7 +1901,7 @@ fun HeaderCard(cloneCount: Int) {
                     fontSize = 26.sp,
                     fontWeight = FontWeight.Bold
                 )
-                Text("ক্লোন", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
+                Text("Clones", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
             }
         }
     }
@@ -2839,13 +2267,13 @@ fun CloneRow(
                 ) {
                     Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("চালু", fontSize = 13.sp)
+                    Text("Launch", fontSize = 13.sp)
                 }
                 IconButton(onClick = onShortcut) {
-                    Icon(Icons.Filled.Home, contentDescription = "হোম স্ক্রিনে যোগ করুন", tint = BrandBlue)
+                    Icon(Icons.Filled.Home, contentDescription = "Add to home screen", tint = BrandBlue)
                 }
                 IconButton(onClick = onDelete) {
-                    Icon(Icons.Filled.Delete, contentDescription = "মুছুন", tint = Color(0xFFB3261E))
+                    Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = Color(0xFFB3261E))
                 }
             }
         }

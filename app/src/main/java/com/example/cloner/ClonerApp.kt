@@ -171,33 +171,36 @@ class ClonerApp : Application() {
                             if (!rmStuck) {
                                 state[0] = SystemClock.uptimeMillis()
                             } else {
-                            val sb = StringBuilder("ANR ধরা পড়েছে: ${Date()} [$procName]\n")
+                            val sb = StringBuilder("ANR caught: ${Date()} [$procName]\n")
                             // init trace ফাইল থাকলে যোগ করো — ঠিক কোথায় আটকেছে দেখাবে
                             // শেষের অংশ নাও (সাম্প্রতিক প্রসেসের এন্ট্রি)
                             try {
                                 val traceFile = File(cacheDir, "init_trace.txt")
                                 if (traceFile.exists()) {
-                                    sb.append("\n--- init trace (শেষাংশ) ---\n")
+                                    sb.append("\n--- init trace (tail) ---\n")
                                     sb.append(traceFile.readText().takeLast(4000))
                                     sb.append("\n--- end trace ---\n")
                                 }
                             } catch (_: Exception) { }
-                            sb.append("\n--- main thread-এর সাম্প্রতিক অবস্থান (watchdog স্যাম্পল) ---\n")
+                            sb.append("\n--- main thread-'s recent position (watchdog sample) ---\n")
                             synchronized(recentStacks) {
-                                if (recentStacks.isEmpty()) sb.append("(কোনো স্যাম্পল নেই)\n")
+                                if (recentStacks.isEmpty()) sb.append("(no samples)\n")
                                 recentStacks.forEach { sb.append("$it\n\n") }
                             }
                             try {
                                 val rm = findRealMain()
                                 val st = rm?.stackTrace
-                                sb.append("\n\"realMain\" সরাসরি: name=${rm?.name} state=${rm?.state} frames=${st?.size ?: -1}\n")
+                                sb.append("\n\"realMain\" directly: name=${rm?.name} state=${rm?.state} frames=${st?.size ?: -1}\n")
                                 for (el in (st ?: emptyArray()).take(60)) sb.append("  at $el\n")
                             } catch (e: Exception) {
-                                sb.append("\nrealMain dump ব্যর্থ: $e\n")
+                                sb.append("\nrealMain dump failed: $e\n")
                             }
                             // নতুন রিপোর্ট লেখার আগে আগের সব রিপোর্ট মুছে ফেলো
                             clearOldCrashReports()
                             reportFile.writeText(sb.toString().take(12000))
+                            // v1.0.176: health marker (ANR) for the
+                            // automatic report upload.
+                            runCatching { HealthMarkers.noteEvent(this@ClonerApp, "anr") }
                             state[0] = SystemClock.uptimeMillis()
                             }
                         }
@@ -303,6 +306,9 @@ class ClonerApp : Application() {
                     "${Date()} BlackInit: attachBaseContext failed: $e\n"
                 )
             }
+            // v1.0.176: health marker (engine error) for the automatic
+            // report upload.
+            runCatching { HealthMarkers.noteEvent(this, "engine_error") }
         }
     }
 
@@ -361,6 +367,21 @@ class ClonerApp : Application() {
                 File(cacheDir, "last_crash_$proc.txt").writeText(
                     "${Date()} [$proc]\nThread: ${thread.name}\n${sw}"
                 )
+                // v1.0.176: health marker for the automatic report upload
+                // (event-driven trigger - see HealthMarkers/ReportUploader).
+                runCatching {
+                    val rawProc = java.io.File("/proc/self/cmdline").readBytes()
+                        .filter { it != 0.toByte() }.toByteArray()
+                        .toString(Charsets.UTF_8).trim()
+                    if (rawProc.startsWith("$packageName:p")) {
+                        val guestPkg = runCatching {
+                            top.niunaijun.blackbox.app.BActivityThread.getAppPackageName()
+                        }.getOrNull()
+                        HealthMarkers.noteEvent(this, "guest_crash", guestPkg ?: "")
+                    } else if (rawProc == packageName) {
+                        HealthMarkers.noteEvent(this, "host_crash")
+                    }
+                }
             } catch (_: Exception) { }
             previousHandler?.uncaughtException(thread, throwable)
         }
@@ -384,6 +405,9 @@ class ClonerApp : Application() {
                     "${Date()} BlackInit: doCreate failed: $e\n"
                 )
             }
+            // v1.0.176: health marker (engine error) for the automatic
+            // report upload.
+            runCatching { HealthMarkers.noteEvent(this, "engine_error") }
             Engine.current = NoEngine
         }
         // v1.0.165: হোস্টের foreground activity ট্র্যাক করো (শুধু
@@ -416,6 +440,34 @@ class ClonerApp : Application() {
             val proc = java.io.File("/proc/self/cmdline").readText()
                 .replace("\u0000", " ").trim()
             if (proc == packageName) {
+                // v1.0.176: remove the pre-.176 notification channels
+                // ("cloneme_keepalive" with its Bengali name, and
+                // "blackbox_daemon_channel") - .176 uses the single
+                // shared "cloneme_running" channel everywhere.
+                runCatching {
+                    val nm = getSystemService(android.app.NotificationManager::class.java)
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O && nm != null) {
+                        nm.deleteNotificationChannel("cloneme_keepalive")
+                        nm.deleteNotificationChannel("blackbox_daemon_channel")
+                        nm.deleteNotificationChannel("BlackBoxVPN")
+                    }
+                }
+                // v1.0.176: automatic report upload - kick once now,
+                // then poll every ~2 minutes while this process lives
+                // so the ~3-minute event debounce is honoured; plus the
+                // automatic update check (itself throttled to ~20h).
+                runCatching {
+                    ReportUploader.kick(this)
+                    val kickHandler = android.os.Handler(android.os.Looper.getMainLooper())
+                    val kickLoop = object : Runnable {
+                        override fun run() {
+                            ReportUploader.kick(this@ClonerApp)
+                            kickHandler.postDelayed(this, 2 * 60 * 1000L)
+                        }
+                    }
+                    kickHandler.postDelayed(kickLoop, 2 * 60 * 1000L)
+                }
+                runCatching { UpdateChecker.checkAuto(this) }
                 val svc = android.content.Intent(this, KeepAliveService::class.java)
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
                     startForegroundService(svc)

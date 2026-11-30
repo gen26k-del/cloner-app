@@ -37,7 +37,7 @@ class BlackBoxCloneEngine : CloneEngine {
     override fun installClone(packageName: String, userId: Int): Result<Unit> = runCatching {
         val result = core().installPackageAsUser(packageName, userId)
         if (!result.success) {
-            throw IllegalStateException(result.msg ?: "ইনস্টল ব্যর্থ হয়েছে")
+            throw IllegalStateException(result.msg ?: "Install failed")
         }
         copyNativeLibs(packageName)
         // যাচাই: লঞ্চ intent রেজোলভ হয় কিনা (Chrome-এর ক্ষেত্রে SYSTEM
@@ -83,17 +83,17 @@ class BlackBoxCloneEngine : CloneEngine {
 
     /** ডাউনলোড করা APK ফাইল থেকে ভার্চুয়াল অ্যাপ ইনস্টল করে */
     fun installApk(apkFile: File): Result<Unit> = runCatching {
-        require(apkFile.exists()) { "APK ফাইল পাওয়া যায়নি: ${apkFile.path}" }
+        require(apkFile.exists()) { "APK file not found: ${apkFile.path}" }
         val result = core().installPackageAsUser(apkFile, 0)
         if (!result.success) {
-            throw IllegalStateException(result.msg ?: "ইনস্টল ব্যর্থ হয়েছে")
+            throw IllegalStateException(result.msg ?: "Install failed")
         }
         Unit
     }
 
     override fun launchClone(packageName: String, userId: Int): Result<Unit> = runCatching {
         if (!isCloneInstalled(packageName, userId)) {
-            throw IllegalStateException("ক্লোন ইনস্টল করা নেই — আগে ক্লোন করুন")
+            throw IllegalStateException("Clone is not installed - clone it first")
         }
         // v1.0.58-এ লঞ্চের আগে stopPackage (SIGKILL) যোগ করা হয়েছিল
         // আটকে-থাকা প্রসেস reuse ঠেকাতে। কিন্তু relaunch ক্র্যাশ v1.0.58/
@@ -114,7 +114,7 @@ class BlackBoxCloneEngine : CloneEngine {
         if (intent != null) {
             val ok = core().launchApk(packageName, userId)
             if (!ok) throw IllegalStateException(
-                "intent আছে (${intent.component?.className}) কিন্তু launchApk false"
+                "intent exists (${intent.component?.className}) but launchApk false"
             )
             return@runCatching Unit
         }
@@ -154,7 +154,7 @@ class BlackBoxCloneEngine : CloneEngine {
         val target = pickLike(ownExp) ?: pickLike(ownAll) ?: pickLike(exported) ?: pickLike(allActs)
             ?: ownExp.firstOrNull() ?: ownAll.firstOrNull()
             ?: exported.firstOrNull() ?: allActs.firstOrNull()
-            ?: throw IllegalStateException("কোনো অ্যাক্টিভিটিই পাওয়া যায়নি (intent null)")
+            ?: throw IllegalStateException("No activity found (intent null)")
         val clsName = if (target.name.startsWith(".")) packageName + target.name else target.name
         // চূড়ান্ত ডায়াগনস্টিক: এই কম্পোনেন্ট রেজোলভারে আছে কিনা
         val comp = android.content.ComponentName(packageName, clsName)
@@ -164,7 +164,7 @@ class BlackBoxCloneEngine : CloneEngine {
             null
         }
         if (ai == null) {
-            throw IllegalStateException("কম্পোনেন্ট রেজোলভারে নেই: $clsName")
+            throw IllegalStateException("Not in component resolver: $clsName")
         }
         val explicit = android.content.Intent(android.content.Intent.ACTION_MAIN).apply {
             addCategory(android.content.Intent.CATEGORY_LAUNCHER)

@@ -14,8 +14,12 @@ import top.niunaijun.blackbox.utils.Slog;
 
 public class ProxyVpnService extends VpnService {
     private static final String TAG = "ProxyVpnService";
-    private static final int NOTIFICATION_ID = 1001;
-    private static final String CHANNEL_ID = "BlackBoxVPN";
+    // v1.0.176: shared host foreground notification (same id/channel as
+    // every other foreground service) instead of its own VPN entry.
+    private static final int NOTIFICATION_ID =
+            top.niunaijun.blackbox.core.HostForegroundNotification.NOTIFICATION_ID;
+    private static final String CHANNEL_ID =
+            top.niunaijun.blackbox.core.HostForegroundNotification.CHANNEL_ID;
     
     private ParcelFileDescriptor mVpnInterface = null;
     private boolean mIsEstablished = false;
@@ -71,39 +75,15 @@ public class ProxyVpnService extends VpnService {
 
     
     private void createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationChannel channel = new NotificationChannel(
-                CHANNEL_ID,
-                "BlackBox VPN Service",
-                NotificationManager.IMPORTANCE_LOW
-            );
-            channel.setDescription("VPN service for BlackBox network access");
-            channel.setShowBadge(false);
-            
-            NotificationManager notificationManager = getSystemService(NotificationManager.class);
-            if (notificationManager != null) {
-                notificationManager.createNotificationChannel(channel);
-            }
-        }
+        // v1.0.176: the shared IMPORTANCE_MIN channel.
+        top.niunaijun.blackbox.core.HostForegroundNotification.ensureChannel(this);
     }
 
     
     private Notification createNotification() {
-        Notification.Builder builder;
-        
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            builder = new Notification.Builder(this, CHANNEL_ID);
-        } else {
-            builder = new Notification.Builder(this);
-        }
-        
-        return builder
-            .setContentTitle("BlackBox VPN Active")
-            .setContentText("Managing network access for sandboxed apps")
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setOngoing(true)
-            .setPriority(Notification.PRIORITY_LOW)
-            .build();
+        // v1.0.176: the shared quiet notification, so a VPN guest does
+        // not add a second persistent entry either.
+        return top.niunaijun.blackbox.core.HostForegroundNotification.build(this, true);
     }
 
     

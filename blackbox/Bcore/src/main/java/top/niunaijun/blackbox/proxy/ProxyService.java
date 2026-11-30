@@ -102,24 +102,17 @@ public class ProxyService extends Service {
         try {
             // v1.0.95: চ্যানেল stub-এ বানিয়ো না — INotificationManagerProxy
             // package নাম বদলে দেয়, তাই চ্যানেল আসল সিস্টেমে host package-এর
-            // নামে তৈরি হয় না ("Bad notification")। KeepAliveService-এর
-            // "cloneme_keepalive" চ্যানেল ব্যবহার করো — এটা main process-এ
-            // তৈরি হয় আর প্রমাণিতভাবে কাজ করে। host app-এর icon ব্যবহার করো।
-            android.content.Context hostCtx = BlackBoxCore.getContext();
-            int icon = android.R.drawable.sym_def_app_icon;
-            try {
-                if (hostCtx != null) icon = hostCtx.getApplicationInfo().icon;
-            } catch (Throwable ignored) { }
-            NotificationCompat.Builder builder = new NotificationCompat.Builder(getApplicationContext(), "cloneme_keepalive")
-                    .setContentTitle("CloneMe — ক্লোন চলছে")
-                    .setContentText("ক্লোনের প্রসেস সক্রিয় রাখা হয়েছে")
-                    .setSmallIcon(icon)
-                    .setOngoing(true)
-                    .setPriority(NotificationCompat.PRIORITY_MIN);
-            // v1.0.117: DaemonService ইতিমধ্যে hashCode() আইডি ব্যবহার
-            // করে ("BlackBox Core") — একই আইডি হলে দুই নোটিফিকেশন একই
-            // স্লটে লড়াই করে; +1 দিয়ে আলাদা স্লট নাও।
-            startForeground(BlackBoxCore.getHostPkg().hashCode() + 1, builder.build());
+            // নামে তৈরি হয় না ("Bad notification")।
+            // v1.0.176: the shared host foreground notification - same
+            // channel ("cloneme_running", created by the main and :black
+            // processes), same fixed id and same content as
+            // KeepAliveService and DaemonService, so all foreground
+            // services together show ONE quiet entry. build(..., false):
+            // no channel creation from a stub process (v1.0.95 rule).
+            startForeground(
+                    top.niunaijun.blackbox.core.HostForegroundNotification.NOTIFICATION_ID,
+                    top.niunaijun.blackbox.core.HostForegroundNotification.build(
+                            getApplicationContext(), false));
             BlackBoxCore.traceInitPublic(BlackBoxCore.getContext(),
                     "v1.0.95 foreground promoted for " + serviceName);
         } catch (Throwable t) {

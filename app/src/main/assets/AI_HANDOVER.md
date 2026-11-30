@@ -1,7 +1,7 @@
 # CloneMe — AI Handover Guide
 
 > For any AI assistant or developer picking up this project cold. Read this first.
-> Last updated: 2026-11-30, at version **1.0.175** (versionCode 160).
+> Last updated: 2026-11-30, at version **1.0.176** (versionCode 161).
 
 > ⭐ **KEEP THIS FILE CURRENT — standing rule from the owner.**
 > This document is the project's memory. **Every release MUST update it in the
@@ -117,9 +117,13 @@ updates in place.)
 
 ### The smart report (your main diagnostic tool)
 
-The host app can generate a **smart report** (Bengali UI) that the user pastes
-to you. It reads a trace file (`cacheDir/init_trace.txt`) that engine code
-writes via `BlackBoxCore.traceInitPublic(...)`. Markers that matter:
+The host app can generate a **smart report** (English since v1.0.176; the
+builder lives in `SmartReport.kt`). Since v1.0.176 the app also uploads it
+automatically to the owner's Google Drive — see §6 v1.0.176 for the
+trigger rules and the AUTO-REPORT header format; the manual
+share/copy flow still exists as a fallback. It reads a trace file
+(`cacheDir/init_trace.txt`) that engine code writes via
+`BlackBoxCore.traceInitPublic(...)`. Markers that matter:
 
 - `handleBindApplication start/done: <pkg>` — bind began / completed.
 - `AppInstrumentation.callActivityOnCreate start/done: <real class>` and
@@ -1532,6 +1536,198 @@ When they disagree, the user is right and the report is lying.
   guest was slow, not that the system ANR'd);
   and — decisive as always — the owner's popup
   verdict on .166.
+
+- **v1.0.176** — **Automatic report upload,
+  one quiet running notification, self-update
+  check, and English-only host text** (owner's
+  design, 2026-11-30: "the app itself should
+  send its problem reports; I only install
+  updates"). Three host-side features; no
+  guest-behaviour change is intended.
+
+  **(A) Automatic smart-report upload.**
+  The report builder was extracted unchanged
+  from MainActivity's `generateReport()` into
+  `SmartReport.kt` (`buildSmartReportText(ctx,
+  cloneList, gms)`) so the UI and the uploader
+  produce the identical text. `ReportUploader`
+  POSTs header + full report as `text/plain`
+  to the owner's Apps Script receiver
+  (`https://script.google.com/macros/s/AKfycbxWVTxy3N8SgBRMn4WfdZWO9JocT0dZl6q--dPfTCWNeOV9obiu_RqbLlWQS49I4cze/exec?k=cmr-x7k9-2026`),
+  which stores it as a file in his Google
+  Drive folder "CloneMe Reports" (script runs
+  under rsmpro26@gmail.com; the folder is
+  shared to the Drive account Muse reads).
+  Transport: Apps Script answers the POST with
+  a 302 and does the work on that first
+  request; `HttpURLConnection` does not follow
+  POST redirects, so the uploader POSTs with
+  redirects off, then GETs the `Location`;
+  success iff the final body trimmed is "ok"
+  (verified end-to-end by curl before the
+  build). Uploads run only in the host main
+  process, on background threads, silent on
+  failure.
+
+  **Health markers** (`HealthMarkers.kt`):
+  any process may append `millis|category|detail`
+  lines to `cacheDir/health_events.log` (Bcore
+  side: `HealthEvents.append`, hooked into
+  `INotificationManagerProxy.traceNotify` for
+  the positive `notify_ok` signal). Only the
+  main process folds the log into
+  `filesDir/health_state.txt`. Categories:
+  `host_crash`, `guest_crash[:pkg]` (crash
+  handler in ClonerApp; pkg via
+  `BActivityThread.getAppPackageName()`),
+  `anr` (ANR watchdog), `engine_error`
+  (BlackInit catches), `guest_death[:pkg]`
+  and pkg-less crash/ANR counts from an
+  ApplicationExitInfo scan at fold time, and
+  the synthetic `notifications_silent`
+  (clones exist + engine ready >24 h + zero
+  NotifyPost ever). Positive signals:
+  `notify_ok`, `launch_ok` (MainActivity
+  doLaunch success + ShortcutLaunchActivity).
+
+  **Trigger timings (owner's spec).**
+  Every upload's header says why it fired
+  (`trigger:` line):
+  - `update_first_run` — the stored
+    versionCode differs from the running one:
+    the first start after an update uploads a
+    baseline report soon after startup.
+  - `event` — event-driven: a problem event
+    arms a ~3-minute debounce marker
+    (`cacheDir/health_upload_due`); the main
+    process kicks at startup and polls every
+    ~2 minutes. An upload fires only when the
+    fold judges the change trigger-worthy: a
+    category's FIRST occurrence, a RECOVERY,
+    or a significant ESCALATION (count since
+    the last upload at least doubled with
+    >=2 new events, or a recurrence after
+    >=6 quiet hours). Plain recurrences never
+    trigger — the category rides in the OPEN
+    section instead (anti-flood balance).
+  - `backstop` — at least one upload per
+    ~20 hours; the definitive ledger.
+  Global cap: at most one upload per
+  30 minutes (all reasons).
+  **Recovery (proving window):** a category
+  closes when (a) for `guest_crash:pkg` /
+  `guest_death:pkg`, a successful launch of
+  that pkg after the last failure is followed
+  by 30 failure-free minutes (a clean guest
+  session), or (b) any category sees ~60
+  minutes of engine uptime with zero new
+  events in it, or (c) `notifications_silent`
+  sees the first `notify_ok`. Closures are
+  announced once in the next header's
+  `recovered:` list and themselves trigger
+  an `event` upload.
+
+  **Header format** (top of every uploaded
+  report, before the usual report text):
+  ```
+  AUTO-REPORT version=1.0.176 vc=161 time=2026-11-30 12:00
+  trigger: event
+  new: [guest_crash com.facebook.katana]
+  recovered: [notifications_silent]
+  OPEN: guest_crash com.facebook.katana first=2026-11-30 count=14
+  OPEN: anr first=2026-11-29 count=3
+  ```
+  `new:` / `recovered:` list the changes
+  since the previous successful upload (the
+  lists are cleared on success). `OPEN:`
+  lines list every category still failing,
+  with the date first seen and its total
+  count; a category leaves OPEN only when
+  its recovery condition fires, so the daily
+  backstop header alone tells the reader
+  which problems are still unsolved.
+  `OPEN: none` when nothing is open.
+
+  **(B) One persistent notification.** Before
+  .176 the shade showed up to three ongoing
+  CloneMe entries: KeepAliveService (id 1001,
+  channel `cloneme_keepalive` IMPORTANCE_MIN,
+  Bengali title/text), DaemonService (id =
+  host package hashCode, channel
+  `blackbox_daemon_channel` IMPORTANCE_LOW,
+  "BlackBox Core / Core services are
+  running"), and ProxyService per stub process
+  (id = hashCode+1, channel `cloneme_keepalive`,
+  Bengali title/text) — ProxyVpnService had a
+  fourth (`BlackBoxVPN`, id 1001). All four
+  now post the single shared notification from
+  `HostForegroundNotification` (Bcore core):
+  channel `cloneme_running` IMPORTANCE_MIN
+  (no sound/vibration/lights/badge), fixed id
+  **17601**, English title "CloneMe", text
+  "CloneMe is running", onlyAlertOnce — one
+  quiet entry, like the rival "Multiple App
+  is running". Services themselves unchanged.
+  Two deliberate details: ProxyService builds
+  with `createChannel=false` (the v1.0.95
+  rule — channel creation from a stub process
+  does not land under the host package), and
+  `DaemonInnerService` no longer cancels the
+  notification id (it is the shared one now;
+  cancelling would remove everyone's entry).
+  ClonerApp deletes the three pre-.176
+  channels at startup in the main process.
+
+  **(C) Self-update check.** `UpdateChecker`
+  GETs `https://raw.githubusercontent.com/gen26k-del/cloner-app/main/update.json`
+  at app start (throttled to ~20 h via
+  SharedPreferences) and from the home ⋮
+  menu's new "Check for updates" item. If
+  `versionCode` there is newer, one
+  notification (channel `cloneme_update`,
+  IMPORTANCE_DEFAULT, id 17602) — "CloneMe
+  update available" / "Version X is ready" —
+  opens `UpdateActivity`, which shows the
+  version + notes and an Update button that
+  downloads the APK (manual redirect
+  following, progress bar) to
+  `cacheDir/updates/cloneme-update.apk` and
+  launches the system installer via the
+  existing FileProvider. `update.json` at
+  the repo root describes the newest build;
+  its `apkUrl` points at the matching GitHub
+  Release asset, which must be created with
+  the built APK after CI (release tag
+  `v<versionName>`). Manifest gained the
+  INTERNET permission (it was absent) and
+  the UpdateActivity entry;
+  REQUEST_INSTALL_PACKAGES and the
+  FileProvider already existed.
+
+  **English-only host text.** On the owner's
+  instruction, every user-visible Bengali
+  string in the host app was replaced with
+  English: the smart-report prose (now
+  English — headers, labels, verdicts), the
+  checkup/death-watch strings, engine error
+  messages (CloneEngine / BlackBoxCloneEngine),
+  the ANR report file text, the home header
+  ("Two accounts on one phone", "Clones"),
+  the Launch button, content descriptions,
+  and all notification text. Bengali remains
+  only in code comments and log tags (not
+  user-visible). **First evidence to check:**
+  a `cloneme-report-*.txt` file appearing in
+  the Drive "CloneMe Reports" folder shortly
+  after .176 first runs (trigger
+  `update_first_run`), its header's OPEN
+  lines vs the known problems; exactly ONE
+  persistent notification in the shade; the
+  update notification after the v1.0.176
+  release + update.json exist (note: .176
+  itself ships update.json describing .176,
+  so no update prompt should appear until a
+  NEWER versionCode is published).
 
 - **v1.0.175** — **GMS hidden from the Facebook
   and Messenger clones — fbns forced onto its

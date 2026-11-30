@@ -77,7 +77,7 @@ interface CloneEngine {
     fun installClone(packageName: String, userId: Int = 0): Result<Unit>
     fun launchClone(packageName: String, userId: Int = 0): Result<Unit>
     fun uninstallClone(packageName: String, userId: Int = 0): Result<Unit> =
-        Result.failure(UnsupportedOperationException("এই ইঞ্জিনে আনইনস্টল সাপোর্ট নেই"))
+        Result.failure(UnsupportedOperationException("This engine does not support uninstall"))
     fun listClones(): List<CloneId>
     /** এই প্যাকেজের পরের ফাঁকা userId; জায়গা না থাকলে -1 */
     fun nextUserId(packageName: String): Int = 0
@@ -85,12 +85,12 @@ interface CloneEngine {
 
 /** ইঞ্জিন যুক্ত না থাকলে এটি ব্যবহার হয়। ক্লোন আসলে কাজ করবে না। */
 object NoEngine : CloneEngine {
-    override val name = "কোনো ইঞ্জিন নেই"
+    override val name = "No engine"
     override fun isReady() = false
     override fun installClone(packageName: String, userId: Int): Result<Unit> =
-        Result.failure(IllegalStateException("ভার্চুয়ালাইজেশন ইঞ্জিন এখনো যুক্ত করা হয়নি"))
+        Result.failure(IllegalStateException("Virtualization engine is not connected yet"))
     override fun launchClone(packageName: String, userId: Int): Result<Unit> =
-        Result.failure(IllegalStateException("ভার্চুয়ালাইজেশন ইঞ্জিন এখনো যুক্ত করা হয়নি"))
+        Result.failure(IllegalStateException("Virtualization engine is not connected yet"))
     override fun listClones(): List<CloneId> = emptyList()
 }
 
