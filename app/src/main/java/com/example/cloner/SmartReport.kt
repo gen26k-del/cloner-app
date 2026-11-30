@@ -583,6 +583,34 @@ fun buildSmartReportText(ctx: Context, cloneList: List<CloneId>, gms: String): S
     sb.append(if (tombstone.isEmpty()) "No tombstone frames found\n" else tombstone + "\n")
     sb.append("\n--- Death log ---\n")
     sb.append(if (deathLog.isEmpty()) "No death log found\n" else deathLog + "\n")
+    // v1.0.180: Guest exception log — Chrome's native abort (jni_android
+    // FATAL, "Uncaught Java exception in native code") names no Java
+    // exception in the tombstone; the stack is printed to logcat by
+    // Chromium's exception reporter at crash time but no report filter
+    // kept those lines, so the defect stayed invisible. Pull a separate
+    // tag-filtered logcat dump (30-minute window — tag filters keep it
+    // cheap) and keep exception/stack lines only.
+    val exceptionLog = runCatching {
+        val calE = java.util.Calendar.getInstance()
+        calE.add(java.util.Calendar.MINUTE, -30)
+        val sinceE = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US).format(calE.time)
+        val procE = Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-t", sinceE,
+            "AndroidRuntime:V", "chromium:V", "cr_JavaExceptionReporter:V",
+            "JavaExceptionReporter:V", "System.err:V", "*:S"))
+        val outE = procE.inputStream.bufferedReader().readText()
+        procE.waitFor()
+        val ekeys = listOf("FATAL EXCEPTION", "Uncaught", "jni_android",
+            "UnsatisfiedLinkError", "NoClassDefFoundError", "ClassNotFoundException",
+            "NullPointerException", "IllegalStateException", "RuntimeException",
+            "cr_LibraryLoader", "LibraryLoader", "Linker", "Exception", "Caused by")
+        outE.lines().filter { l ->
+            ekeys.any { l.contains(it) } || l.contains("\tat ") ||
+                l.contains("at org.") || l.contains("at com.") ||
+                l.contains("at java.") || l.contains("at android.")
+        }.takeLast(150).joinToString("\n")
+    }.getOrDefault("")
+    sb.append("\n--- Guest exception log (v1.0.180) ---\n")
+    sb.append(if (exceptionLog.isEmpty()) "No guest exception lines found\n" else exceptionLog + "\n")
     sb.append("\n--- Raw log of the last dead process ---\n")
     sb.append(if (rawWindow.isEmpty()) "No raw log\n" else rawWindow + "\n")
     sb.append("\n--- Browser process log ---\n")

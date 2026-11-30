@@ -1,7 +1,7 @@
 # CloneMe — AI Handover Guide
 
 > For any AI assistant or developer picking up this project cold. Read this first.
-> Last updated: 2026-11-30, at version **1.0.179** (versionCode 164).
+> Last updated: 2026-11-30, at version **1.0.180** (versionCode 165).
 
 > ⭐ **KEEP THIS FILE CURRENT — standing rule from the owner.**
 > This document is the project's memory. **Every release MUST update it in the
@@ -1608,6 +1608,54 @@ When they disagree, the user is right and the report is lying.
   (2026-11-30 13:33); auto-reports make it
   redundant. The launch_ok/launch_fail health
   markers are unchanged.
+
+- **v1.0.180** — **Chrome crash: capture the
+  Java exception behind the native abort**
+  (owner's go-ahead 2026-11-30 18:41 — "ঠিক
+  করা শুরু করো"; Chrome must be fixed, and
+  Facebook-clone downloads hand off to the
+  Chrome clone and die with it). Report-layer
+  only; no guest-behaviour change.
+
+  **Diagnosis (from the owner's own .179
+  auto-reports, 18:00 + 18:31, GMT+06:00):**
+  the Chrome clone dies deterministically in
+  `LinkerJni.nativeLoadLibrary+544`
+  (`libchromium_android_linker.so`) with
+  SIGTRAP/TRAP_BRKPT; the tombstone Abort
+  message is Chromium's jni_android.cc:220
+  FATAL — "Uncaught Java exception in native
+  code". So a Java exception is thrown inside
+  Chromium's library-load path and Chromium
+  aborts; the tombstone names no Java
+  exception, and the report's logcat filters
+  (death keys / tombstone frames / abort
+  message) never kept the AndroidRuntime /
+  exception-reporter lines that carry the
+  stack — the defect was invisible. Ruled out
+  by code read: guest `nativeLibraryDir`
+  already points at the virtual lib dir
+  (PackageManagerCompat, since ~.137), and
+  the linker .so itself loads from that dir.
+
+  **Change:** `SmartReport.kt` gains a
+  "Guest exception log" section — a separate
+  tag-filtered logcat dump (AndroidRuntime /
+  chromium / JavaExceptionReporter /
+  System.err, 30-minute window; tag filters
+  keep it cheap) keeping only exception and
+  stack lines (≤150). Applies to every guest,
+  not just Chrome.
+
+  **First evidence to check:** the first
+  report after a Chrome crash on .180 — the
+  Guest exception log should name the exact
+  Java exception in the load path; .181 then
+  targets that defect directly. NOTE: two
+  .179-era reports (16:04/16:09) came from a
+  stranger's phone in India (GMT+05:30) via
+  the public release — only GMT+06:00 reports
+  are the owner's.
 
 - **v1.0.178** — **Guest-side GMS hide (the
   .175 experiment moved to the layer that can
