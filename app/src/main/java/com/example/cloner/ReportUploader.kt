@@ -193,6 +193,70 @@ object ReportUploader {
         }
     }
 
+    /**
+     * v1.0.179: manual "Send report now" (menu item the user asked
+     * for). Uploads the current state immediately, bypassing every
+     * due rule, the debounce and the hourly ceiling - a deliberate
+     * user action - and reports the outcome via [onResult] on the
+     * main thread (true = the receiver answered "ok"). A failed
+     * manual send loses nothing: the automatic rules still carry
+     * the same state later.
+     */
+    fun sendNow(ctx: Context, onResult: (Boolean) -> Unit) {
+        val app = ctx.applicationContext
+        if (!isMainProcess(app)) {
+            onResult(false)
+            return
+        }
+        if (!running.compareAndSet(false, true)) {
+            onResult(false)
+            return
+        }
+        Thread({
+            var ok = false
+            try {
+                ok = doSendNow(app)
+            } catch (_: Exception) {
+                ok = false
+            } finally {
+                running.set(false)
+            }
+            android.os.Handler(android.os.Looper.getMainLooper()).post { onResult(ok) }
+        }, "ReportUploadManual").start()
+    }
+
+    private fun doSendNow(ctx: Context): Boolean {
+        if (!networkAvailable(ctx)) return false
+        val now = System.currentTimeMillis()
+        val saved = runCatching { readSavedClones(ctx) }.getOrDefault(emptySet())
+        val engineClones = runCatching { Engine.current.listClones() }.getOrDefault(emptyList())
+        val cloneList = (saved.mapNotNull { CloneId.parse(it) } + engineClones)
+            .filter { !isGmsSystemPackage(it.pkg) }
+            .distinct()
+        val pi = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0) }.getOrNull()
+        @Suppress("DEPRECATION")
+        val vc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pi?.longVersionCode?.toInt() ?: 0
+        else pi?.versionCode ?: 0
+        HealthMarkers.setLastUploadAttempt(ctx, now)
+        val gms = runCatching {
+            val core = top.niunaijun.blackbox.BlackBoxCore.get()
+            when {
+                !core.isSupportGms() -> "unsupported"
+                core.isInstallGms(0) -> "installed"
+                else -> "ready"
+            }
+        }.getOrDefault("checking")
+        val header = HealthMarkers.buildHeader(ctx, pi?.versionName ?: "?", vc, "manual")
+        val body = header + buildSmartReportText(ctx, cloneList, gms)
+        val ok = upload(body)
+        if (ok) {
+            HealthMarkers.markUploaded(ctx)
+            HealthMarkers.setSeenVersionCode(ctx, vc)
+            runCatching { HealthMarkers.dueFile(ctx).delete() }
+        }
+        return ok
+    }
+
     /** POST the report; true only when the receiver answered "ok". */
     private fun upload(text: String): Boolean {
         var conn: HttpURLConnection? = null

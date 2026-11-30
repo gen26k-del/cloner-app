@@ -684,6 +684,45 @@ public class BActivityThread extends IBActivityThread.Stub {
                 throw e;
             }
         }
+        startKeepAlive179(packageName, processName);
+    }
+
+    // v1.0.179: keep-alive for the priority guests (Facebook /
+    // Messenger). Device evidence (.176-.178): background guest
+    // processes die at importance=400 (cached) with LOW_MEMORY, and
+    // every death tears down Facebook's own MQTT notification line.
+    // ProxyService promotes a stub to foreground only when a guest
+    // service is created in it; a stub hosting a backgrounded app
+    // with no live guest service at that moment sits cached and is
+    // killed first. Starting this process's own ProxyService as a
+    // STARTED service at bind time keeps the stub foreground for the
+    // process's whole life (its onCreate performs the shared
+    // foreground promotion, .118/.176). Scoped to katana/orca - all
+    // of their processes (main, :fbns, sandboxed), because
+    // bindApplication runs per guest process. Experimental; the
+    // outcome is traced either way.
+    private static void startKeepAlive179(String packageName, String processName) {
+        try {
+            if (!"com.facebook.katana".equals(packageName)
+                    && !"com.facebook.orca".equals(packageName)) return;
+            int bpid = getAppPid();
+            if (bpid < 0) return;
+            android.content.Context ctx = BlackBoxCore.getContext();
+            if (ctx == null) return;
+            android.content.Intent intent = new android.content.Intent();
+            intent.setComponent(new android.content.ComponentName(
+                    BlackBoxCore.getHostPkg(),
+                    top.niunaijun.blackbox.proxy.ProxyManifest.getProxyService(bpid)));
+            ctx.startService(intent);
+            BlackBoxCore.traceInitPublic(ctx,
+                    "KeepAlive179: stub FGS started pkg=" + packageName
+                            + " proc=" + processName + " bpid=" + bpid);
+        } catch (Throwable t) {
+            try {
+                BlackBoxCore.traceInitPublic(BlackBoxCore.getContext(),
+                        "KeepAlive179: start failed pkg=" + packageName + " -> " + t);
+            } catch (Throwable ignored) { }
+        }
     }
 
     // v1.0.154: guest bind ব্যর্থ হলে ঠিক কোন throwable তা BlackInitFail

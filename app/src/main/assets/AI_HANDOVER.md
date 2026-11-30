@@ -1,7 +1,7 @@
 # CloneMe — AI Handover Guide
 
 > For any AI assistant or developer picking up this project cold. Read this first.
-> Last updated: 2026-11-30, at version **1.0.178** (versionCode 163).
+> Last updated: 2026-11-30, at version **1.0.179** (versionCode 164).
 
 > ⭐ **KEEP THIS FILE CURRENT — standing rule from the owner.**
 > This document is the project's memory. **Every release MUST update it in the
@@ -1537,6 +1537,78 @@ When they disagree, the user is right and the report is lying.
   and — decisive as always — the owner's popup
   verdict on .166.
 
+- **v1.0.179** — **Katana/orca keep-alive
+  (residency round) + manual report send +
+  trace-popup removal** (owner's go-ahead
+  2026-11-30 13:49; owner's stated priority:
+  Facebook + Messenger notifications and
+  smooth running, everything else parked).
+  Three changes.
+
+  **Why the aim changed:** the .178 launch
+  report (13:36) plus a corrected re-read of
+  older traces (the PMCheck prefix is
+  `PMCheck:`, case-sensitive greps had missed
+  it) proved the detection flip is DONE and
+  was never the remaining problem: `PMCheck:
+  caller=com.facebook.katana
+  target=com.google.android.gms found=false`
+  already on .177 — the virtual PMS returns
+  null for gms to katana, and katana itself
+  posts the "Google Play services missing"
+  warning (owner screenshots 13:05 and 13:48;
+  the Muse clone posts it too). The .175
+  server hide and the .178 guest hide are
+  therefore redundant for getPackageInfo
+  (zero `GmsHide:` lines ever; katana simply
+  did not re-query PM for gms in the .178
+  window). What still fails is DELIVERY: the
+  owner's .178 message test produced no
+  notification, and the traces show why it
+  cannot work while processes keep dying —
+  guest_death=31, ExitInfo lines show stub
+  processes dying `reason=LOW_MEMORY
+  importance=400` (cached). Every death tears
+  down Facebook's MQTT line; FBNS has no
+  store-and-forward at arrival time.
+
+  **(A) Keep-alive (EXPERIMENT).**
+  `BActivityThread.startKeepAlive179`, called
+  at the end of every successful guest
+  `bindApplication` for katana/orca (all their
+  processes: main, :fbns, sandboxed): starts
+  that process's own ProxyService
+  (`ProxyManifest.getProxyService(bpid)`) as a
+  STARTED service, so the stub stays
+  foreground for its whole life via the
+  existing .118/.176 shared promotion instead
+  of only while a guest service happens to be
+  bound. Traced `KeepAlive179: stub FGS
+  started ...` / `start failed ...`.
+  **Evidence to check:** KeepAlive179 lines;
+  katana/orca stub deaths and their
+  importance in ExitInfo lines (400 = the
+  promotion is not holding; ~125 or absent
+  deaths = it is); then the owner's repeat
+  message test with the clone backgrounded.
+
+  **(B) "Send report now"** in the ⋮ menu
+  (owner's request): `ReportUploader.sendNow`
+  uploads the current state immediately
+  (header trigger `manual`), bypassing due
+  rules/debounce/ceiling, with a sent/failed
+  toast. Failures lose nothing — the
+  automatic rules still apply afterwards.
+
+  **(C) Trace auto-popup removed.** The
+  pre-.176 behaviour in `MainActivity.doLaunch`
+  (5 s after a launch, if no stub process was
+  alive: toast + auto-open the trace card)
+  startled the owner on a Chrome launch
+  (2026-11-30 13:33); auto-reports make it
+  redundant. The launch_ok/launch_fail health
+  markers are unchanged.
+
 - **v1.0.178** — **Guest-side GMS hide (the
   .175 experiment moved to the layer that can
   see the caller) + session reports** (owner's
@@ -2903,6 +2975,22 @@ When they disagree, the user is right and the report is lying.
    reports — see §6 v1.0.178. **First evidence
    to check:** `GmsHide:` pm178- lines, then
    the owner's repeat message test.
+
+   **Update (v1.0.178 verdict + v1.0.179,
+   2026-11-30):** the owner's .178 message
+   test FAILED again, but the 13:36 launch
+   report reframed the problem: `PMCheck`
+   lines (prefix is case-sensitive `PMCheck:`)
+   show katana's getPackageInfo(gms) already
+   returned null on .177 — detection was
+   flipped all along; the .178 pm178 hooks
+   never fired because katana did not re-query
+   PM for gms in that window. The remaining
+   seam is residency: guest_death=31, stubs
+   dying at importance=400 (LOW_MEMORY), each
+   death cutting the MQTT line. v1.0.179 is
+   the residency round (katana/orca stub
+   keep-alive) — see §6 v1.0.179.
 
 7. **Fresh clone opens then closes immediately (second
    Facebook clone, katana user 1) — FIXED in v1.0.156,

@@ -829,32 +829,11 @@ fun ClonerAppScreen() {
                     // v1.0.106: মৃত্যুর নজরদারি শুরু করো।
                     startDeathWatch()
                     // সফল লঞ্চে আর মেসেজ দেখানো হয় না (বিরক্তিকর বলে ব্যবহারকারী জানিয়েছে)।
-                    // ৫ সেকেন্ড পর: স্টাব প্রসেস (:p0/:p1...) বেঁচে আছে কিনা
-                    scope.launch(Dispatchers.IO) {
-                        kotlinx.coroutines.delay(5000)
-                        val am = ctx.getSystemService(android.content.Context.ACTIVITY_SERVICE)
-                            as android.app.ActivityManager
-                        val alive = am.runningAppProcesses
-                            ?.any { it.processName.startsWith("${ctx.packageName}:p") } == true
-                        withContext(Dispatchers.Main) {
-                            if (!alive) {
-                                android.widget.Toast.makeText(
-                                    ctx,
-                                    "Process for ${clone.pkg} didn't start / died — please copy the trace and send it",
-                                    android.widget.Toast.LENGTH_SHORT
-                                ).show()
-                                // ট্রেস কার্ড নিজে থেকেই দেখাও — ব্যবহারকারীকে আর বোতাম চাপতে হবে না
-                                scope.launch(Dispatchers.IO) {
-                                    val text = runCatching {
-                                        val f = java.io.File(ctx.cacheDir, "init_trace.txt")
-                                        if (!f.exists()) "No trace file (init_trace.txt not found)"
-                                        else f.readText().takeLast(4000).ifEmpty { "Trace file is empty" }
-                                    }.getOrDefault("Couldn't read trace")
-                                    withContext(Dispatchers.Main) { traceText = text }
-                                }
-                            }
-                        }
-                    }
+                    // v1.0.179: the old 5-second stub-alive check (toast +
+                    // auto-opened trace card when the process died) is
+                    // REMOVED - auto-reports carry the same evidence
+                    // silently now, and the surprise popup annoyed the
+                    // user (2026-11-30, Chrome launch).
                 }
             }
         }
@@ -1342,6 +1321,15 @@ fun ClonerAppScreen() {
                             DropdownMenuItem(
                                 text = { Text("Check for updates") },
                                 onClick = { menuOpen = false; UpdateChecker.checkManual(ctx) }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Send report now") },
+                                onClick = {
+                                    menuOpen = false
+                                    ReportUploader.sendNow(ctx) { ok ->
+                                        toast(if (ok) "Report sent" else "Couldn't send report — check connection")
+                                    }
+                                }
                             )
                         }
                     }
