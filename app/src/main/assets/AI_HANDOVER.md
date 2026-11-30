@@ -1,7 +1,7 @@
 # CloneMe — AI Handover Guide
 
 > For any AI assistant or developer picking up this project cold. Read this first.
-> Last updated: 2026-11-30, at version **1.0.183** (versionCode 168).
+> Last updated: 2026-11-30, at version **1.0.184** (versionCode 169).
 
 > ⭐ **KEEP THIS FILE CURRENT — standing rule from the owner.**
 > This document is the project's memory. **Every release MUST update it in the
@@ -1608,6 +1608,37 @@ When they disagree, the user is right and the report is lying.
   (2026-11-30 13:33); auto-reports make it
   redundant. The launch_ok/launch_fail health
   markers are unchanged.
+
+- **v1.0.184** — **Link escape: Telegram /
+  WhatsApp invite links open the REAL app**
+  (owner's problem report + direct order
+  2026-11-30 22:31–22:34). Inside the
+  Facebook clone, a t.me / WhatsApp group
+  link someone sent could not reach his
+  real account: the clone world caught it.
+  In `ActivityManagerCommonProxy.
+  StartActivity.hook`, before virtual
+  resolution: an ACTION_VIEW http(s)
+  intent whose host is t.me / telegram.me
+  / telegram.dog (→ org.telegram.messenger)
+  or wa.me / chat.whatsapp.com /
+  api.whatsapp.com (→ com.whatsapp), with
+  no foreign component, while that target
+  IS cloned, is passed straight to the
+  real AMS (component cleared, package set
+  to the target) — traced `EscapeOut184:`.
+  The real system then resolves it,
+  including its own chooser when two real
+  handlers exist (owner asked and accepted
+  this). When the target is NOT cloned,
+  nothing changes: the existing resolve
+  already falls through to the real AMS.
+  Carries .183's capture v3 unchanged.
+  **First evidence:** owner taps a
+  Telegram/WhatsApp group link inside the
+  Facebook clone → the real app (or the
+  system chooser) opens; `EscapeOut184:`
+  lines in the next report.
 
 - **v1.0.183** — **Exception capture v3:
   crash-pid pinned** (owner's go-ahead

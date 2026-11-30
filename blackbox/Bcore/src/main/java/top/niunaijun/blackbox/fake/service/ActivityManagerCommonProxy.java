@@ -57,6 +57,49 @@ public class ActivityManagerCommonProxy {
             if (intent.getParcelableExtra("_B_|_target_") != null) {
                 return method.invoke(who, args);
             }
+            // v1.0.184: link escape (owner's order 2026-11-30 22:34) —
+            // Telegram / WhatsApp invite links tapped inside a clone
+            // (e.g. a group link posted in the Facebook clone) must
+            // open the REAL app, not the clone: the owner's real
+            // account lives in the real app. When the link's target
+            // app is cloned, the virtual resolve below would catch
+            // it; pass the intent straight to the real AMS instead
+            // (the real system then resolves it — including its own
+            // app chooser when two real handlers exist). Only
+            // ACTION_VIEW http(s) links with no foreign component,
+            // and only while the target is actually cloned (when it
+            // is not, the resolve below already falls through to the
+            // real AMS on its own).
+            try {
+                if (Intent.ACTION_VIEW.equals(intent.getAction())
+                        && intent.getData() != null
+                        && ("http".equals(intent.getData().getScheme())
+                                || "https".equals(intent.getData().getScheme()))) {
+                    String host = intent.getData().getHost();
+                    String escapePkg = null;
+                    if (host != null) {
+                        if (host.equals("t.me") || host.equals("telegram.me")
+                                || host.equals("telegram.dog")) {
+                            escapePkg = "org.telegram.messenger";
+                        } else if (host.equals("wa.me") || host.equals("chat.whatsapp.com")
+                                || host.equals("api.whatsapp.com")) {
+                            escapePkg = "com.whatsapp";
+                        }
+                    }
+                    ComponentName comp = intent.getComponent();
+                    if (escapePkg != null
+                            && (comp == null || escapePkg.equals(comp.getPackageName()))
+                            && BlackBoxCore.get().isInstalled(escapePkg, BActivityThread.getUserId())) {
+                        BlackBoxCore.traceInitPublic(BlackBoxCore.getContext(),
+                                "EscapeOut184: from=" + BActivityThread.getAppPackageName()
+                                        + " host=" + host + " target=" + escapePkg
+                                        + " data=" + intent.getDataString());
+                        intent.setComponent(null);
+                        intent.setPackage(escapePkg);
+                        return method.invoke(who, args);
+                    }
+                }
+            } catch (Throwable ignored) { }
             if (ComponentUtils.isRequestInstall(intent)) {
                 File file = FileProviderHandler.convertFile(BActivityThread.getApplication(), intent.getData());
                 
