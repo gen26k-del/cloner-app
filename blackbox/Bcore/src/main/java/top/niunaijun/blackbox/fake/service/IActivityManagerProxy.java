@@ -529,6 +529,39 @@ public class IActivityManagerProxy extends ClassInvocationStub {
         String bindCls159 = intent.getComponent() != null
                 ? intent.getComponent().getClassName() : null;
         try {
+            // v1.0.177: notification fast-fail. Facebook/Messenger
+            // register for FCM by binding the GMS clone's
+            // PushMessagingRegistrarProxy; that bind currently
+            // RESOLVES into the clone, whose registrar never returns
+            // a token and never returns an error, so fbns retries the
+            // bind forever and its own MQTT fallback never engages
+            // (device reports: the same GmsBind REGISTER line every
+            // ~11-20 s, FcmReg 0, PushRx 0). On GMS-less phones - and
+            // in the rival cloner, which ships no GMS clone - the
+            // same bind fails fast, Facebook reads it as "Play
+            // services unavailable" and falls back to FBNS/MQTT.
+            // Reproduce that failure here, BEFORE resolution: caller
+            // in GmsHidePolicy.HIDE_CALLERS (katana/orca) and the
+            // intent is the c2dm REGISTER surface (the REGISTER
+            // action, or the registrar component itself) -> trace
+            // with outcome fastfail177 and return 0, this method's
+            // established "bind failed" answer. Nothing else is
+            // touched: the GMS clone's own binds (caller = gms),
+            // other apps, and all other Facebook binds pass through.
+            String caller177 = BActivityThread.getAppPackageName();
+            if (caller177 != null && GmsHidePolicy.HIDE_CALLERS.contains(caller177)) {
+                boolean registerAction177 =
+                        "com.google.android.c2dm.intent.REGISTER".equals(intent.getAction());
+                ComponentName comp177 = intent.getComponent();
+                boolean registrar177 = comp177 != null
+                        && "com.google.android.gms".equals(comp177.getPackageName())
+                        && "com.google.android.gms.gcm.PushMessagingRegistrarProxy"
+                                .equals(comp177.getClassName());
+                if (registerAction177 || registrar177) {
+                    traceBindOutcome159(intent, bindTargetPkg159, true, bindCls159, false, "fastfail177");
+                    return 0;
+                }
+            }
             ResolveInfo resolveInfo = BlackBoxCore.getBPackageManager().resolveService(intent, 0, resolvedType, userId);
             if (bindCls159 == null && resolveInfo != null && resolveInfo.serviceInfo != null) {
                 bindCls159 = resolveInfo.serviceInfo.name;

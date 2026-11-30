@@ -29,6 +29,11 @@ class ShortcutLaunchActivity : Activity() {
                 }
             }
             if (result.isFailure) {
+                // v1.0.177: health marker - per-app launch verdict
+                // (see HealthMarkers launch reports).
+                runCatching {
+                    HealthMarkers.noteEvent(this@ShortcutLaunchActivity, "launch_fail", pkg)
+                }
                 val msg = result.exceptionOrNull()?.message ?: "Could not launch"
                 runOnUiThread {
                     Toast.makeText(this@ShortcutLaunchActivity, msg, Toast.LENGTH_LONG).show()

@@ -1537,6 +1537,141 @@ When they disagree, the user is right and the report is lying.
   and — decisive as always — the owner's popup
   verdict on .166.
 
+- **v1.0.177** — **Notification fast-fail for
+  Facebook/Messenger + reporting rules v2
+  ("testing mode")** (owner's go-ahead
+  2026-11-30 12:31, on the .177 study's
+  evidence). Two changes only; no other
+  behaviour is intended to change.
+
+  **(A) Notification fast-fail (EXPERIMENT).**
+  Why: the study (goal notes, "Notification
+  fix research for .177") proved the rival
+  cloner (Multiple App / Polestar) does
+  NOTHING for push — it ships no GMS clone, so
+  Messenger's c2dm REGISTER bind falls through
+  to the real GMS, is rejected, and Facebook
+  falls back to its own FBNS/MQTT channel.
+  CloneMe has the opposite failure mode:
+  because GMS is installed as a guest clone,
+  the REGISTER bind RESOLVES into the clone
+  (the .176 baseline report shows the same
+  `GmsBind:` line every ~11-20 s, 384 lines,
+  `resolved=true outcome=virtual`), whose
+  PushMessagingRegistrarProxy never returns a
+  token and never returns an error — fbns
+  retries forever and the fallback never
+  engages. That is also why .175 could never
+  work: its hide sat behind the resolution
+  call, and resolution succeeds first.
+  The change: in
+  `IActivityManagerProxy.BindServiceCommon`,
+  immediately BEFORE the `resolveService(...)`
+  call, a guard checks the guest caller
+  (`BActivityThread.getAppPackageName()`,
+  reliable in the guest process): if the
+  caller is in the existing
+  `GmsHidePolicy.HIDE_CALLERS` set
+  (`com.facebook.katana`, `com.facebook.orca`)
+  AND the intent is the registration surface —
+  action `com.google.android.c2dm.intent.REGISTER`
+  OR component
+  `com.google.android.gms/com.google.android.gms.gcm.PushMessagingRegistrarProxy`
+  — it writes the usual `GmsBind:` trace via
+  `traceBindOutcome159(...)` with the new
+  outcome marker `fastfail177` and returns 0,
+  this method's established "bind failed"
+  answer (the same answer unresolved virtual
+  services already get). Nothing else moves:
+  `BActivityManagerService` untouched, the
+  .175 GmsHidePolicy left in place, the GMS
+  clone's own binds (caller = gms), all other
+  apps, and all other katana/orca binds pass
+  through exactly as before.
+  **First evidence to check (in order):**
+  (1) `GmsBind:` REGISTER lines flip from
+  `outcome=virtual` to `outcome=fastfail177`
+  and then STOP (the growth ends); (2)
+  `MqttTrace:` shows MqttServiceV2 for
+  orca/katana without a following REGISTER
+  burst, the `:fbns` process resident;
+  (3) the first real `NotifyPost:` lines from
+  orca/katana beyond the five stale ones;
+  (4) the owner's verdict — a Messenger clone
+  notification in the shade. PushRx/FcmReg
+  stay 0 by design (they measure the FCM path
+  this change deliberately abandons).
+  **If it fails:** the runner-up is the
+  availability verdict — throw
+  NameNotFoundException for
+  `com.google.android.gms` at the GUEST-side
+  PM proxy for katana/orca (the layer .175
+  aimed at but placed server-side). Do not
+  widen the fast-fail match instead.
+
+  **(B) Reporting rules v2 — "testing mode"**
+  (owner's final spec 2026-11-30 12:24-12:31:
+  report on CHANGE, promptly; identical state
+  is never re-sent; while testing, frequency
+  beats restraint). `ReportUploader` /
+  `HealthMarkers` rework; the receiver
+  endpoint and POST flow are unchanged.
+  - **Per-app launch reports.** A new
+    `launch_fail` health event joins
+    `launch_ok` (both launch sites:
+    MainActivity `doLaunch` failure branch and
+    ShortcutLaunchActivity). At fold time the
+    first launch of each clone in the running
+    build earns ONE pending verdict —
+    `opened` / `did_not_open` /
+    `opened_then_died` — from the batch's
+    launch signals plus the `guest_crash:pkg` /
+    `guest_death:pkg` categories (a death
+    landing while the verdict is still unsent
+    upgrades it to `opened_then_died`). A pkg
+    failure landing AFTER a reported clean
+    open earns ONE follow-up. Launch state is
+    scoped per build (`launchVc` in the state
+    file; `HealthMarkers.syncLaunchBuild`
+    resets it when the versionCode changes).
+    Header gains one line per verdict:
+    `launch: <pkg> verdict=<v>`, and
+    `launch-followup: <pkg> failed_after_open`.
+  - **Change-only problem reports.** Uploads
+    fire on a category's first occurrence, a
+    recovery, a significant escalation (as
+    .176), and now also a material REDUCTION:
+    an open category whose event rate in the
+    current period is at most half the
+    previous period's rate (previous period
+    >= 3 events, judged >= 3 h after the last
+    successful upload, once per period per
+    category; fresh activity resets it).
+    Period counters rotate at each successful
+    upload (`countPrevPeriod` / `prevPeriodMs`
+    per category). Header gains a
+    `reduced: [...]` list. The .176
+    `update_first_run` baseline (the per-build
+    "still broken?" verdict) and the ~20 h
+    backstop are unchanged.
+  - **Throttling.** The 30-minute global cap
+    is GONE (it blocked exactly the launch /
+    change news the owner wants promptly).
+    Launch/change uploads ride only the
+    existing ~3-minute debounce marker (a
+    burst of launches batches into one
+    upload). The only ceiling left is a safety
+    limit: at most 30 upload attempts per
+    rolling hour (`uploadHour` timestamps in
+    the state file), against pathological
+    loops.
+  - **Header triggers** are now
+    `update_first_run`, `launch`, `change`,
+    `backstop`, "+"-joined when combined (the
+    .176 name `event` is retired in favour of
+    `change`). The OPEN ledger format is
+    unchanged.
+
 - **v1.0.176** — **Automatic report upload,
   one quiet running notification, self-update
   check, and English-only host text** (owner's

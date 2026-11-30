@@ -812,7 +812,13 @@ fun ClonerAppScreen() {
             } ?: Result.failure(IllegalStateException("Launch timed out — engine didn't respond"))
             withContext(Dispatchers.Main) {
                 busyClone = null
-                result.onFailure { toast(it.message ?: "Couldn't launch") }
+                result.onFailure {
+                    // v1.0.177: health marker - a launch that did not
+                    // open is half of the per-app launch verdict (see
+                    // HealthMarkers launch reports).
+                    runCatching { HealthMarkers.noteEvent(ctx, "launch_fail", clone.pkg) }
+                    toast(it.message ?: "Couldn't launch")
+                }
                 result.onSuccess {
                     // v1.0.176: health marker - a successful launch is
                     // the positive signal that can later close an open

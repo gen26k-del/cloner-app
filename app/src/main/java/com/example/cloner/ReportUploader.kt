@@ -21,21 +21,29 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Location and receiving the body "ok". HttpURLConnection does not
  * follow POST redirects, so the two steps are done manually.
  *
- * Triggers (anti-flood balance):
- *  - EVENT-DRIVEN (primary): a problem event (guest/host crash, ANR,
- *    engine error, guest death - see HealthMarkers) arms a ~3-minute
- *    debounce marker; the main process polls it and uploads when
- *    HealthMarkers.fold() judges the change trigger-worthy: a
- *    category's first occurrence, a recovery, or a significant
- *    escalation (count doubled since the last upload, or a recurrence
- *    after >=6 quiet hours). Plain recurrences do NOT upload - the
+ * Triggers (v1.0.177 "testing mode" - the owner's final spec:
+ * report on CHANGE, promptly; identical state is never re-sent):
+ *  - LAUNCH: the first launch of each clone app in each build earns
+ *    ONE upload a few minutes after the launch settles, stating the
+ *    app's launch verdict (opened / did not open / opened then
+ *    died); a failure after a reported clean open earns ONE
+ *    follow-up upload. Header trigger "launch".
+ *  - CHANGE: a problem category's first occurrence, a recovery, a
+ *    significant escalation, or a material REDUCTION (event rate
+ *    dropped to half or less of the previous period's). Header
+ *    trigger "change". Plain recurrences do NOT upload - the
  *    category stays visible in the header's OPEN section instead.
- *  - BACKSTOP: at least one upload per ~20 hours regardless, so every
- *    still-open problem is re-reported daily.
  *  - BASELINE: the first run after an update (the stored versionCode
  *    differs) uploads soon after startup with header trigger
- *    "update_first_run" - the new build's baseline report.
- *  - Global cap: at most one upload per 30 minutes.
+ *    "update_first_run" - the new build's baseline report, i.e. the
+ *    per-build "still broken?" verdict.
+ *  - BACKSTOP: at least one upload per ~20 hours regardless, so every
+ *    still-open problem is re-reported daily.
+ *  - Throttling: launch/change uploads wait only for the ~3-minute
+ *    debounce marker (armed by every health event, so a burst of
+ *    launches batches into one upload). There is NO 30-minute
+ *    global cap any more; the only ceiling is a safety limit of
+ *    30 upload attempts per hour against pathological loops.
  * Failures are silent; everything runs on background threads; uploads
  * happen only from the host main process, never from inside a guest.
  */
@@ -43,7 +51,7 @@ object ReportUploader {
 
     const val ENDPOINT =
         "https://script.google.com/macros/s/AKfycbxWVTxy3N8SgBRMn4WfdZWO9JocT0dZl6q--dPfTCWNeOV9obiu_RqbLlWQS49I4cze/exec?k=cmr-x7k9-2026"
-    private const val MIN_BETWEEN_UPLOADS_MS = 30 * 60 * 1000L
+    private const val MAX_UPLOADS_PER_HOUR = 30
     private const val BACKSTOP_MS = 20 * 3600 * 1000L
 
     private val running = AtomicBoolean(false)
@@ -107,6 +115,9 @@ object ReportUploader {
         // "update_first_run". A never-seen version (-1, e.g. the first
         // .176 run over .175) counts too.
         val baseline = HealthMarkers.seenVersionCode(ctx) != vc
+        // v1.0.177: launch-report state is scoped to one build; a new
+        // build starts a fresh launch cycle.
+        HealthMarkers.syncLaunchBuild(ctx, vc)
 
         val fold = HealthMarkers.fold(ctx, cloneList.isNotEmpty())
         val lastAttempt = HealthMarkers.lastUploadAttempt(ctx)
@@ -115,21 +126,26 @@ object ReportUploader {
         val dueFile = HealthMarkers.dueFile(ctx)
         val dueTs = if (dueFile.exists()) dueFile.readText().trim().toLongOrNull() ?: 0L else 0L
         val debouncePassed = dueTs in 1..now
-        val wantEvent = fold.trigger && debouncePassed
-        if (!baseline && !backstopDue && !wantEvent) {
+        // Launch and change uploads ride the ~3-minute debounce (it
+        // batches a burst of launches / events into one upload);
+        // baseline and backstop do not wait for it.
+        val wantLaunch = fold.launchDue && debouncePassed
+        val wantChange = fold.trigger && debouncePassed
+        if (!baseline && !backstopDue && !wantLaunch && !wantChange) {
             // Events were folded but nothing trigger-worthy: drop the
             // debounce marker so it does not fire later for stale news.
-            if (dueFile.exists() && !fold.trigger) runCatching { dueFile.delete() }
+            if (dueFile.exists() && !fold.trigger && !fold.launchDue) {
+                runCatching { dueFile.delete() }
+            }
             return
         }
         if (!networkAvailable(ctx)) return // retry at the next kick
-        if (now - lastAttempt < MIN_BETWEEN_UPLOADS_MS) {
-            // Global cap: re-arm the debounce for when the cap lifts.
-            // A pending baseline stays pending (the seen version is
-            // only stored after a successful upload).
-            runCatching {
-                dueFile.writeText((lastAttempt + MIN_BETWEEN_UPLOADS_MS).toString())
-            }
+        if (HealthMarkers.recentUploadCount(ctx, 3600 * 1000L) >= MAX_UPLOADS_PER_HOUR) {
+            // Safety ceiling only (v1.0.177): re-arm the debounce so
+            // pending news fires once the window frees up. A pending
+            // baseline stays pending (the seen version is only stored
+            // after a successful upload).
+            runCatching { dueFile.writeText((now + HealthMarkers.DEBOUNCE_MS).toString()) }
             return
         }
         HealthMarkers.setLastUploadAttempt(ctx, now)
@@ -142,12 +158,16 @@ object ReportUploader {
                 else -> "ready"
             }
         }.getOrDefault("checking")
-        val reason = when {
-            baseline -> "update_first_run"
-            backstopDue && fold.trigger -> "event+backstop"
-            fold.trigger -> "event"
-            else -> "backstop"
-        }
+        // The header's trigger names everything this upload carries
+        // (the pendings are state-based, so a backstop-fired upload
+        // still names the launch/change news it includes).
+        val reasons = mutableListOf<String>()
+        if (baseline) reasons.add("update_first_run")
+        if (fold.launchDue) reasons.add("launch")
+        if (fold.trigger) reasons.add("change")
+        if (reasons.isEmpty()) reasons.add("backstop")
+        else if (backstopDue && !baseline) reasons.add("backstop")
+        val reason = reasons.joinToString("+")
         val header = HealthMarkers.buildHeader(ctx, pi?.versionName ?: "?", vc, reason)
         val body = header + buildSmartReportText(ctx, cloneList, gms)
 

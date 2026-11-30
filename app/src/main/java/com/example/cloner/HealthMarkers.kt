@@ -40,6 +40,15 @@ import java.util.Locale
  *    category while the app/engine is alive (a fold only runs in the
  *    live main process, so reaching a later fold proves uptime).
  *  - notifications_silent: the first notify_ok ever recorded.
+ *
+ * v1.0.177 ("testing mode", owner's spec): launch_ok / launch_fail
+ * events also produce PER-APP LAUNCH verdicts - the first launch of
+ * each clone in each build earns one upload (verdict: opened /
+ * did_not_open / opened_then_died), and a pkg failure after a
+ * reported clean open earns one follow-up upload. Problem uploads
+ * are CHANGE-ONLY: a first occurrence, a recovery, an escalation,
+ * or a material REDUCTION (current-period event rate at most half
+ * the previous period's). Identical state is never re-sent.
  * These are deliberate approximations - simple and robust beats exact.
  */
 object HealthMarkers {
@@ -55,6 +64,11 @@ object HealthMarkers {
         var count: Int = 0
         var open: Boolean = false
         var countAtLastUpload: Int = 0
+        // v1.0.177: the period counters rotated at each successful
+        // upload; the reduction check compares the current period's
+        // event rate against the previous period's.
+        var countPrevPeriod: Int = 0
+        var prevPeriodMs: Long = 0
     }
 
     class State {
@@ -68,6 +82,19 @@ object HealthMarkers {
         var seenVersionCode: Int = -1
         val pendingNew = LinkedHashSet<String>()
         val pendingRecovered = LinkedHashSet<String>()
+        // v1.0.177: per-app launch reporting (scoped to launchVc's
+        // build) and reduction reporting.
+        var launchVc: Int = -1
+        val launchReported = HashSet<String>()
+        val launchFollowupSent = HashSet<String>()
+        val launchReportTs = HashMap<String, Long>()
+        val pendingLaunch = LinkedHashMap<String, String>()
+        val pendingFollowup = LinkedHashSet<String>()
+        val pendingReduced = LinkedHashSet<String>()
+        val reducedReported = HashSet<String>()
+        // v1.0.177: upload-attempt timestamps inside the last hour
+        // (the safety ceiling in ReportUploader).
+        val uploadHour = ArrayList<Long>()
     }
 
     /** Append one event; callable from ANY process. Also (re)arms the
@@ -104,6 +131,8 @@ object HealthMarkers {
                         c.count = p[4].toIntOrNull() ?: 0
                         c.open = p[5] == "1"
                         c.countAtLastUpload = p[6].toIntOrNull() ?: 0
+                        c.countPrevPeriod = p.getOrNull(7)?.toIntOrNull() ?: 0
+                        c.prevPeriodMs = p.getOrNull(8)?.toLongOrNull() ?: 0
                         st.cats[p[1]] = c
                     }
                     "launchok" -> if (p.size >= 3) {
@@ -117,10 +146,22 @@ object HealthMarkers {
                             "lastUploadAttempt" -> st.lastUploadAttempt = p[2].toLongOrNull() ?: 0
                             "lastUploadSuccess" -> st.lastUploadSuccess = p[2].toLongOrNull() ?: 0
                             "seenVersionCode" -> st.seenVersionCode = p[2].toIntOrNull() ?: -1
+                            "launchVc" -> st.launchVc = p[2].toIntOrNull() ?: -1
+                            "uploadHour" -> p[2].split(",")
+                                .mapNotNullTo(st.uploadHour) { it.toLongOrNull() }
                         }
                     }
                     "pnew" -> if (p.size >= 2) st.pendingNew.add(p[1])
                     "prec" -> if (p.size >= 2) st.pendingRecovered.add(p[1])
+                    "pred" -> if (p.size >= 2) st.pendingReduced.add(p[1])
+                    "reduced" -> if (p.size >= 2) st.reducedReported.add(p[1])
+                    "launchrep" -> if (p.size >= 2) st.launchReported.add(p[1])
+                    "launchfol" -> if (p.size >= 2) st.launchFollowupSent.add(p[1])
+                    "launchts" -> if (p.size >= 3) {
+                        st.launchReportTs[p[1]] = p[2].toLongOrNull() ?: 0
+                    }
+                    "launchpend" -> if (p.size >= 3) st.pendingLaunch[p[1]] = p[2]
+                    "launchfup" -> if (p.size >= 2) st.pendingFollowup.add(p[1])
                 }
             }
         } catch (_: Exception) { }
@@ -131,7 +172,7 @@ object HealthMarkers {
         try {
             val sb = StringBuilder()
             for ((k, c) in st.cats) {
-                sb.append("cat|$k|${c.first}|${c.last}|${c.count}|${if (c.open) 1 else 0}|${c.countAtLastUpload}|\n")
+                sb.append("cat|$k|${c.first}|${c.last}|${c.count}|${if (c.open) 1 else 0}|${c.countAtLastUpload}|${c.countPrevPeriod}|${c.prevPeriodMs}|\n")
             }
             for ((k, v) in st.launchOk) sb.append("launchok|$k|$v\n")
             sb.append("meta|logOffset|${st.logOffset}\n")
@@ -140,21 +181,34 @@ object HealthMarkers {
             sb.append("meta|lastUploadAttempt|${st.lastUploadAttempt}\n")
             sb.append("meta|lastUploadSuccess|${st.lastUploadSuccess}\n")
             sb.append("meta|seenVersionCode|${st.seenVersionCode}\n")
+            sb.append("meta|launchVc|${st.launchVc}\n")
+            sb.append("meta|uploadHour|${st.uploadHour.joinToString(",")}\n")
             for (k in st.pendingNew) sb.append("pnew|$k\n")
             for (k in st.pendingRecovered) sb.append("prec|$k\n")
+            for (k in st.pendingReduced) sb.append("pred|$k\n")
+            for (k in st.reducedReported) sb.append("reduced|$k\n")
+            for (k in st.launchReported) sb.append("launchrep|$k\n")
+            for (k in st.launchFollowupSent) sb.append("launchfol|$k\n")
+            for ((k, v) in st.launchReportTs) sb.append("launchts|$k|$v\n")
+            for ((k, v) in st.pendingLaunch) sb.append("launchpend|$k|$v\n")
+            for (k in st.pendingFollowup) sb.append("launchfup|$k\n")
             stateFile(ctx).writeText(sb.toString())
         } catch (_: Exception) { }
     }
 
     // ---------------- folding (main process only) ----------------
 
-    class FoldResult(val trigger: Boolean)
+    class FoldResult(val trigger: Boolean, val launchDue: Boolean)
 
     private fun catFor(st: State, key: String): Cat = st.cats.getOrPut(key) { Cat() }
 
     /** Apply one failure event; returns true if it (re)opened the category. */
     private fun applyFailure(st: State, key: String, ts: Long): Boolean {
         val c = catFor(st, key)
+        // v1.0.177: fresh activity voids any reduction verdict for
+        // this category (it is plainly not quiet any more).
+        st.reducedReported.remove(key)
+        st.pendingReduced.remove(key)
         var reopened = false
         if (!c.open) {
             c.open = true
@@ -177,8 +231,11 @@ object HealthMarkers {
      *  - a significant ESCALATION: since the last upload the category's
      *    count at least doubled (and grew by >=2), or it recurred after
      *    >=6 quiet hours.
+     *  - v1.0.177: a material REDUCTION (step 7 below).
      * Plain recurrences do NOT trigger - the category rides along in
-     * the OPEN section of the next upload instead.
+     * the OPEN section of the next upload instead. The result's
+     * launchDue separately reports pending per-app launch verdicts
+     * (step 6 below).
      */
     fun fold(ctx: Context, clonesExist: Boolean): FoldResult {
         val st = loadState(ctx)
@@ -187,6 +244,11 @@ object HealthMarkers {
         val batchNew = HashMap<String, Int>()
         val batchPrevLast = HashMap<String, Long>()
         val batchFirstTs = HashMap<String, Long>()
+        // v1.0.177: this batch's launch signals and per-category last
+        // failure timestamps, for the launch verdicts in step 6.
+        val batchLaunchOk = HashMap<String, Long>()
+        val batchLaunchFail = HashMap<String, Long>()
+        val batchFailLast = HashMap<String, Long>()
 
         fun failure(key: String, ts: Long) {
             val c = catFor(st, key)
@@ -195,6 +257,7 @@ object HealthMarkers {
                 batchFirstTs[key] = ts
             }
             batchNew[key] = (batchNew[key] ?: 0) + 1
+            if (ts > (batchFailLast[key] ?: 0)) batchFailLast[key] = ts
             if (applyFailure(st, key, ts)) trigger = true
         }
 
@@ -217,6 +280,14 @@ object HealthMarkers {
                             "launch_ok" -> if (detail.isNotEmpty()) {
                                 val prev = st.launchOk[detail] ?: 0
                                 if (ts > prev) st.launchOk[detail] = ts
+                                if (ts > (batchLaunchOk[detail] ?: 0)) {
+                                    batchLaunchOk[detail] = ts
+                                }
+                            }
+                            "launch_fail" -> if (detail.isNotEmpty()) {
+                                if (ts > (batchLaunchFail[detail] ?: 0)) {
+                                    batchLaunchFail[detail] = ts
+                                }
                             }
                             "notify_ok" -> {
                                 val c = catFor(st, "notify_ok")
@@ -309,6 +380,8 @@ object HealthMarkers {
             c.open = false
             st.pendingRecovered.add(key)
             st.pendingNew.remove(key)
+            st.pendingReduced.remove(key)
+            st.reducedReported.remove(key)
             trigger = true
         }
 
@@ -324,8 +397,79 @@ object HealthMarkers {
             if (doubled || afterQuiet) trigger = true
         }
 
+        // 6) v1.0.177: per-app launch verdicts (owner's "testing
+        //    mode"). The FIRST launch of each clone in this build
+        //    earns one upload stating the verdict; a pkg failure
+        //    landing after a reported clean open earns ONE follow-up
+        //    upload. Verdicts derive from this batch's launch
+        //    signals plus the pkg failure categories, and the report
+        //    body carries the same clone's trace section.
+        val launchPkgs = HashSet<String>()
+        launchPkgs.addAll(batchLaunchOk.keys)
+        launchPkgs.addAll(batchLaunchFail.keys)
+        for (pkg in launchPkgs) {
+            val okTs = batchLaunchOk[pkg] ?: 0L
+            val diedTs = maxOf(
+                batchFailLast["guest_crash:$pkg"] ?: 0L,
+                batchFailLast["guest_death:$pkg"] ?: 0L
+            )
+            if (pkg in st.pendingLaunch) {
+                // Still unsent: a death after the open upgrades the
+                // pending verdict instead of earning a second report.
+                if (okTs > 0 && diedTs > okTs) {
+                    st.pendingLaunch[pkg] = "opened_then_died"
+                }
+            } else if (pkg !in st.launchReported) {
+                st.pendingLaunch[pkg] = when {
+                    okTs > 0 && diedTs > okTs -> "opened_then_died"
+                    okTs > 0 -> "opened"
+                    else -> "did_not_open"
+                }
+            }
+        }
+        for ((key, ts) in batchFailLast) {
+            if (!key.startsWith("guest_crash:") && !key.startsWith("guest_death:")) continue
+            val pkg = key.substringAfter(":", "")
+            if (pkg.isEmpty()) continue
+            // A death landing while the launch verdict is still
+            // unsent upgrades that verdict instead of following up.
+            if (pkg in st.pendingLaunch) {
+                val okTs = st.launchOk[pkg] ?: 0L
+                if (okTs > 0 && ts > okTs) st.pendingLaunch[pkg] = "opened_then_died"
+                continue
+            }
+            val reportedTs = st.launchReportTs[pkg] ?: continue
+            if (pkg in st.launchReported && pkg !in st.launchFollowupSent &&
+                pkg !in st.pendingFollowup && ts > reportedTs
+            ) {
+                st.pendingFollowup.add(pkg)
+            }
+        }
+        val launchDue = st.pendingLaunch.isNotEmpty() || st.pendingFollowup.isNotEmpty()
+
+        // 7) v1.0.177: material REDUCTION. An open category whose
+        //    event rate in the current period fell to half or less
+        //    of the previous period's rate is itself a change worth
+        //    one upload (the owner wants decreases reported too, not
+        //    only escalations). Judged once per period per category;
+        //    fresh activity (applyFailure) resets the eligibility.
+        if (st.lastUploadSuccess > 0 && now - st.lastUploadSuccess >= 3 * 3600 * 1000L) {
+            for ((key, c) in st.cats) {
+                if (!c.open || key == "notify_ok") continue
+                if (key in st.reducedReported || key in st.pendingReduced) continue
+                if (c.countPrevPeriod < 3 || c.prevPeriodMs <= 0) continue
+                val prevRate = c.countPrevPeriod.toDouble() / c.prevPeriodMs.toDouble()
+                val curRate = (c.count - c.countAtLastUpload).toDouble() /
+                    (now - st.lastUploadSuccess).toDouble()
+                if (curRate * 2 <= prevRate) {
+                    st.pendingReduced.add(key)
+                    trigger = true
+                }
+            }
+        }
+
         saveState(ctx, st)
-        return FoldResult(trigger)
+        return FoldResult(trigger, launchDue)
     }
 
     // ---------------- header (main process only) ----------------
@@ -338,7 +482,12 @@ object HealthMarkers {
 
     /** The machine-readable header prepended to every uploaded report.
      *  [trigger] says why this upload happened: update_first_run,
-     *  event, backstop, or event+backstop. */
+     *  launch, change, backstop, or a "+"-joined combination.
+     *  v1.0.177 adds a "reduced:" list (categories whose event rate
+     *  materially dropped), one "launch:" line per clone whose
+     *  first-launch verdict this upload carries, and one
+     *  "launch-followup:" line per clone that failed after a
+     *  reported clean open. */
     fun buildHeader(ctx: Context, versionName: String, versionCode: Int, trigger: String): String {
         val st = loadState(ctx)
         val sb = StringBuilder()
@@ -348,6 +497,15 @@ object HealthMarkers {
         sb.append("trigger: ").append(trigger).append("\n")
         sb.append("new: [").append(st.pendingNew.joinToString(", ") { displayKey(it) }).append("]\n")
         sb.append("recovered: [").append(st.pendingRecovered.joinToString(", ") { displayKey(it) }).append("]\n")
+        if (st.pendingReduced.isNotEmpty()) {
+            sb.append("reduced: [").append(st.pendingReduced.joinToString(", ") { displayKey(it) }).append("]\n")
+        }
+        for ((pkg, verdict) in st.pendingLaunch) {
+            sb.append("launch: ").append(pkg).append(" verdict=").append(verdict).append("\n")
+        }
+        for (pkg in st.pendingFollowup) {
+            sb.append("launch-followup: ").append(pkg).append(" failed_after_open\n")
+        }
         val open = st.cats.entries.filter { it.value.open && it.key != "notify_ok" }
         if (open.isEmpty()) {
             sb.append("OPEN: none\n")
@@ -363,13 +521,31 @@ object HealthMarkers {
     }
 
     /** After a successful upload: clear the change lists and snapshot
-     *  the counts the next escalation check compares against. */
+     *  the counts the next escalation check compares against.
+     *  v1.0.177: also rotate the period counters the reduction check
+     *  compares, mark reductions as reported, and settle the launch
+     *  pendings the header just carried. */
     fun markUploaded(ctx: Context) {
         val st = loadState(ctx)
+        val now = System.currentTimeMillis()
         st.pendingNew.clear()
         st.pendingRecovered.clear()
-        for ((_, c) in st.cats) c.countAtLastUpload = c.count
-        st.lastUploadSuccess = System.currentTimeMillis()
+        st.reducedReported.addAll(st.pendingReduced)
+        st.pendingReduced.clear()
+        val periodMs = if (st.lastUploadSuccess > 0) now - st.lastUploadSuccess else 0L
+        for ((_, c) in st.cats) {
+            c.countPrevPeriod = c.count - c.countAtLastUpload
+            c.prevPeriodMs = periodMs
+            c.countAtLastUpload = c.count
+        }
+        for ((pkg, _) in st.pendingLaunch) {
+            st.launchReported.add(pkg)
+            st.launchReportTs[pkg] = now
+        }
+        st.pendingLaunch.clear()
+        st.launchFollowupSent.addAll(st.pendingFollowup)
+        st.pendingFollowup.clear()
+        st.lastUploadSuccess = now
         saveState(ctx, st)
     }
 
@@ -378,6 +554,31 @@ object HealthMarkers {
     fun setLastUploadAttempt(ctx: Context, ts: Long) {
         val st = loadState(ctx)
         st.lastUploadAttempt = ts
+        // v1.0.177: rolling one-hour window for the safety ceiling.
+        st.uploadHour.add(ts)
+        st.uploadHour.removeAll { ts - it > 3600 * 1000L }
+        saveState(ctx, st)
+    }
+
+    /** v1.0.177: upload attempts inside the last [windowMs]. */
+    fun recentUploadCount(ctx: Context, windowMs: Long): Int {
+        val now = System.currentTimeMillis()
+        return loadState(ctx).uploadHour.count { now - it <= windowMs }
+    }
+
+    /** v1.0.177: the per-app launch-report state belongs to ONE
+     *  build; when the running versionCode differs, start a fresh
+     *  launch cycle (every clone's first launch in the new build is
+     *  reported again). */
+    fun syncLaunchBuild(ctx: Context, vc: Int) {
+        val st = loadState(ctx)
+        if (st.launchVc == vc) return
+        st.launchVc = vc
+        st.launchReported.clear()
+        st.launchFollowupSent.clear()
+        st.launchReportTs.clear()
+        st.pendingLaunch.clear()
+        st.pendingFollowup.clear()
         saveState(ctx, st)
     }
 
