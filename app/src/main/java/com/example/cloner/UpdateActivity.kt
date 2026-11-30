@@ -142,7 +142,7 @@ class UpdateActivity : Activity() {
                     }
                 }
                 conn.disconnect()
-                if (out.length() > 0) out else null
+                return if (out.length() > 0) out else null
             }
         } catch (_: Exception) {
             null
