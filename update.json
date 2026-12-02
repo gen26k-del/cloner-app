@@ -1,6 +1,6 @@
 {
-  "versionCode": 169,
-  "versionName": "1.0.184",
-  "apkUrl": "https://github.com/gen26k-del/cloner-app/releases/download/v1.0.184/CloneMe-v1.0.184.apk",
-  "notes": "Link escape: Telegram and WhatsApp invite links tapped inside a clone now open the real app. Carries v1.0.183 crash capture v3."
+  "versionCode": 170,
+  "versionName": "1.0.185",
+  "apkUrl": "https://github.com/gen26k-del/cloner-app/releases/download/v1.0.185/CloneMe-v1.0.185.apk",
+  "notes": "Task fix: each clone now keeps ONE task in Recents instead of spawning a new card for every screen \u2014 less memory use, fewer kills. Carries v1.0.184 link escape."
 }
