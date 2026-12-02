@@ -1,7 +1,7 @@
 # CloneMe — AI Handover Guide
 
 > For any AI assistant or developer picking up this project cold. Read this first.
-> Last updated: 2026-11-30, at version **1.0.184** (versionCode 169).
+> Last updated: 2026-12-02, at version **1.0.185** (versionCode 170).
 
 > ⭐ **KEEP THIS FILE CURRENT — standing rule from the owner.**
 > This document is the project's memory. **Every release MUST update it in the
@@ -1608,6 +1608,66 @@ When they disagree, the user is right and the report is lying.
   (2026-11-30 13:33); auto-reports make it
   redundant. The launch_ok/launch_fail health
   markers are unchanged.
+
+- **v1.0.185** — **Task proliferation fix:
+  one Recents task per clone** (owner's
+  report + screenshots + direct order
+  2026-12-02 21:02–21:04). Opening only the
+  Facebook and Messenger clones filled
+  Recents with many separate "CloneMe"
+  cards (FB feed, an FB page/search, the
+  Messenger chat list — each its own
+  task/process), filling RAM; that evening
+  LMK mass-killed 8 guest processes at
+  20:45 and the WhatsApp guest died
+  LOW_MEMORY at 20:49, and the owner
+  reported the Facebook clone hanging /
+  very slow. **Root cause (code-proven):**
+  `ActivityStack.startActivityInNewTaskLocked`
+  built every virtual "new task" shadow
+  intent with `FLAG_ACTIVITY_MULTIPLE_TASK`
+  | `FLAG_ACTIVITY_NEW_DOCUMENT` |
+  `FLAG_ACTIVITY_NEW_TASK`. MULTIPLE_TASK
+  orders the real AMS to create a brand-new
+  document task every time, ignoring any
+  existing one — so each guest
+  task-affinity (Facebook's manifest
+  declares several) and each relaunch after
+  the virtual TaskRecord was pruned spawned
+  another real task/card. All 200 stub
+  activities share one manifest
+  taskAffinity (`top.niunaijun.blackbox.
+  task_affinity`) and standard launchMode,
+  so nothing else separates the tasks.
+  **Change (one line, `ActivityStack.java`
+  only — BAMS untouched):** the
+  `FLAG_ACTIVITY_MULTIPLE_TASK` addFlags
+  call is removed; NEW_DOCUMENT +
+  NEW_TASK stay. Without MULTIPLE_TASK,
+  Android reuses the existing document task
+  whose root intent matches the shadow
+  component — and each guest process owns
+  exactly one stub component — so each
+  clone instance now keeps ONE task with
+  its activities stacked inside, like a
+  real install. Known residue: a guest
+  process that is killed and restarted may
+  be assigned a different stub, whose first
+  launch then forms its own task while the
+  dead process's card can linger in Recents
+  (the same is true of real apps' tasks).
+  Nothing else changed — the planned
+  Chrome nativeLoadLibrary fix is NOT in
+  this build, so the verdict is
+  attributable to this change alone.
+  **First evidence:** owner opens the
+  Facebook and Messenger clones and
+  several in-app screens, then checks
+  Recents — expect one CloneMe card per
+  clone instead of a card per screen; the
+  next auto-report's process-death section
+  should show fewer LOW_MEMORY /
+  mass-SIGNALED kills.
 
 - **v1.0.184** — **Link escape: Telegram /
   WhatsApp invite links open the REAL app**

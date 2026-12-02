@@ -297,7 +297,16 @@ public class ActivityStack {
         ActivityRecord record = newActivityRecord(intent, activityInfo, resultTo, userId);
         Intent shadow = startActivityProcess(userId, intent, activityInfo, record);
 
-        shadow.addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+        // v1.0.185: task proliferation fix — FLAG_ACTIVITY_MULTIPLE_TASK
+        // removed. With MULTIPLE_TASK set, every virtual "new task" launch
+        // forced the real AMS to create a brand-new document task, so a
+        // single guest app (each of its manifest task-affinities, each
+        // relaunch after the virtual record was pruned) spawned yet
+        // another Recents card/process, filling RAM until LMK mass-kills.
+        // NEW_DOCUMENT without MULTIPLE_TASK reuses the existing document
+        // task for the same shadow component (one stub per guest process),
+        // so each guest app instance keeps ONE task with its activities
+        // stacked inside, like a real install.
         shadow.addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT);
         shadow.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         shadow.addFlags(launchMode);
