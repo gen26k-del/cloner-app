@@ -1,7 +1,7 @@
 # CloneMe — AI Handover Guide
 
 > For any AI assistant or developer picking up this project cold. Read this first.
-> Last updated: 2026-12-03, at version **1.0.186** (versionCode 171).
+> Last updated: 2026-12-03, at version **1.0.187** (versionCode 172).
 
 > ⭐ **KEEP THIS FILE CURRENT — standing rule from the owner.**
 > This document is the project's memory. **Every release MUST update it in the
@@ -1609,6 +1609,73 @@ When they disagree, the user is right and the report is lying.
   redundant. The launch_ok/launch_fail health
   markers are unchanged.
 
+- **v1.0.187** — **Dead-clone recovery:
+  port of NewBlackbox PR #75** (owner's
+  direct order 2026-12-03 ~22:07, after the
+  day's auto-reports showed the 19th and
+  20th mass SIGNALED kills at 21:05 and
+  21:16 — both while the phone was idle /
+  in Doze — with guest_death at 225, plus a
+  GMS-guest ANR on a Doze broadcast).
+  PR #75 (rsanjuan87, open, unmerged, NO
+  device evidence) hardens exactly the
+  dead-process seams. Ported, three pieces:
+  (1) **Bounded init wait** —
+  `BProcessManagerService`: the waiter path
+  waited on `initLock.block()` with NO
+  timeout; if the initiating thread is
+  killed mid-init (LMK) without opening the
+  lock or running the failure cleanup,
+  every later launch of that process hangs
+  forever. Now `block(5000)`; the existing
+  binder-alive check and one-shot retry
+  decide the outcome. (CloneMe's
+  startProcessLocked was already reworked
+  in .135–.140 — dead-binder records are
+  discarded under the lock, init failure
+  cleans up — so PR #75's discard hunk is
+  NOT re-applied; the timeout was the
+  missing piece.)
+  (2) **`ProcessRecord.kill()` pid
+  resolution** — kill() silently did
+  nothing when pid was never resolved at
+  start (pid = -1); it now resolves the pid
+  from the process name via
+  `BProcessManagerService.getPid` before
+  killing (PR verbatim).
+  (3) **Dead-task pruning** —
+  `ActivityStack.synchronizeTasks()` now
+  drops ActivityRecords whose guest process
+  is dead and removes tasks left empty by
+  that, finishing the system task
+  (`finishAndRemoveTask`) — a stale task
+  whose process was LMK-killed otherwise
+  comes to the front on relaunch as a
+  black/loading screen. This prunes only
+  dead-process records; it does NOT touch
+  task creation or the v1.0.185
+  MULTIPLE_TASK removal, which stays
+  exactly as-is.
+  NOT ported: PR #76 (duplicate-launch
+  guard + launch-timeout raise — the
+  duplicate-task symptom is already fixed
+  by .185) and PR #78 (AM / AppOps proxy
+  return-type crash fixes — a different
+  problem family). The Chrome-clone crash
+  fix (JniAndroid nativeLoadLibrary) is
+  also NOT in this build. BAMS untouched;
+  no native hooks. This build does not
+  claim to stop LMK itself — it targets the
+  aftermath: launches hanging on dead
+  records, unkilled dead processes, and
+  stale empty tasks.
+  **First evidence:** .187 auto-reports —
+  guest_death growth rate across idle
+  periods, no launch hanging on a
+  black/loading screen after a mass kill —
+  and the owner's verdict on clones
+  reopening after the phone has sat idle.
+
 - **v1.0.186** — **Generalised link escape:
   links whose target app is not cloned open
   OUTSIDE, in the real app / real browser**
@@ -3061,6 +3128,23 @@ When they disagree, the user is right and the report is lying.
    check:** .166 report AnrExit after screen
    on/off cycles (expect NO new broadcast ANRs)
    + the owner's popup verdict.
+   **Update (v1.0.187, 2026-12-03):** the
+   idle/Doze face of this family is now the
+   dominant one — the 2026-12-03 reports show
+   mass SIGNALED kills at 21:05 and 21:16
+   while the phone sat idle (guest_death
+   225) and a GMS-guest ANR on a Doze
+   broadcast. v1.0.187 ports NewBlackbox
+   PR #75's dead-clone recovery (bounded
+   initLock wait, kill() pid resolution,
+   dead-task pruning — see §6). It does not
+   claim to stop LMK itself; it targets the
+   aftermath — launches hanging on dead
+   records and stale tasks returning as
+   black screens. **First evidence to
+   check:** .187 report guest_death rate
+   across idle periods + relaunch behaviour
+   after idle kills + the owner's verdict.
 6. **Per-clone notifications unreliable — pinned symptom: the Facebook
    clone (com.facebook.katana) receives NO notifications at all, while
    the ORIGINAL Facebook app (outside CloneMe) notifies normally**

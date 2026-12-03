@@ -58,9 +58,14 @@ public class ProcessRecord extends Binder {
     }
 
     public void kill() {
-        if (pid > 0) {
+        // v1.0.187 (port of NewBlackbox PR #75): pid is -1 when it was never
+        // resolved at start; resolve it from the process name so kill()
+        // actually reaches the process instead of silently doing nothing.
+        int target = pid > 0 ? pid : top.niunaijun.blackbox.core.system.BProcessManagerService.getPid(
+                top.niunaijun.blackbox.BlackBoxCore.getContext(), ProxyManifest.getProcessName(bpid));
+        if (target > 0) {
             try {
-                Process.killProcess(pid);
+                Process.killProcess(target);
             } catch (Throwable e) {
                 e.printStackTrace();
             }

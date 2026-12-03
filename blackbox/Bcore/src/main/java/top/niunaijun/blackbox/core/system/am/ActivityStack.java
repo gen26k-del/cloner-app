@@ -574,5 +574,43 @@ public class ActivityStack {
         }
         mTasks.clear();
         mTasks.putAll(newTacks);
+        // v1.0.187 (port of NewBlackbox PR #75): drop activity records whose
+        // guest process is dead, and remove tasks left empty by that — a
+        // stale task whose process was killed (e.g. by LMK while idle)
+        // otherwise comes to the front on relaunch as a black/loading
+        // screen. This only prunes dead-process records; it does not touch
+        // task creation or the v1.0.185 task flags.
+        java.util.Iterator<Map.Entry<Integer, TaskRecord>> it = mTasks.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<Integer, TaskRecord> entry = it.next();
+            TaskRecord task = entry.getValue();
+            synchronized (task.activities) {
+                java.util.Iterator<ActivityRecord> records = task.activities.iterator();
+                while (records.hasNext()) {
+                    if (!isProcessAlive(records.next().processRecord)) records.remove();
+                }
+                if (!task.activities.isEmpty()) continue;
+            }
+            it.remove();
+            removeSystemTask(entry.getKey());
+        }
+    }
+
+    private static boolean isProcessAlive(ProcessRecord p) {
+        return p != null && p.bActivityThread != null && p.bActivityThread.asBinder().isBinderAlive();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void removeSystemTask(int taskId) {
+        for (ActivityManager.AppTask task : mAms.getAppTasks()) {
+            try {
+                if (task.getTaskInfo().id == taskId) {
+                    task.finishAndRemoveTask();
+                    Slog.d(TAG, "removed dead task " + taskId);
+                    return;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
     }
 }

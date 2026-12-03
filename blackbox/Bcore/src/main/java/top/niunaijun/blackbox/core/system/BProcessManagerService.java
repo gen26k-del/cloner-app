@@ -139,7 +139,13 @@ public class BProcessManagerService implements ISystemService {
         // লকের বাইরে: চলমান init-এর জন্য অপেক্ষা, অথবা নতুন init।
         if (waitingApp != null) {
             if (waitingApp.initLock != null) {
-                waitingApp.initLock.block();
+                // v1.0.187 (port of NewBlackbox PR #75): bound the wait at
+                // 5 s. If the initiating thread is killed mid-init (LMK)
+                // without opening the lock or running the failure cleanup,
+                // an unbounded block() hangs every later launch of this
+                // process forever. On timeout the binder-alive check below
+                // and the existing one-shot retry decide the outcome.
+                waitingApp.initLock.block(5000);
             }
             synchronized (mProcessLock) {
                 Map<String, ProcessRecord> bProcess = mProcessMap.get(buid);
