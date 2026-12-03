@@ -100,6 +100,97 @@ public class ActivityManagerCommonProxy {
                     }
                 }
             } catch (Throwable ignored) { }
+            // v1.0.186: generalised link escape (owner's order
+            // 2026-12-03) — the .184 escape above only covers
+            // Telegram / WhatsApp hosts while their target IS
+            // cloned. The general rule: when a guest fires an
+            // ACTION_VIEW link intent, find the app the link is FOR
+            // (an explicit package/component, a known deep-link
+            // host or scheme, or — for a plain web link — the
+            // handler the virtual resolve below would pick). If
+            // that target app is NOT cloned inside, the intent
+            // escapes to the real AMS unpinned, so the real app /
+            // real browser on the host opens it. Today those links
+            // silently die: the virtual resolve hands them to
+            // whatever cloned handler claims the scheme (usually
+            // the cloned Chrome, which never launches). A plain web
+            // link whose only virtual handler is a cloned browser
+            // escapes too — the link is not FOR the cloned browser,
+            // and the owner wants web links to open in the real
+            // external Chrome. If the target IS cloned, nothing
+            // changes here: the .184 routing above and the normal
+            // virtual flow below keep their behaviour. The caller's
+            // own internal navigation (explicit component in its
+            // own package, or a resolve landing back on the caller)
+            // is never touched, and a guest browser's own
+            // navigation stays inside as before.
+            try {
+                if (Intent.ACTION_VIEW.equals(intent.getAction())
+                        && intent.getData() != null) {
+                    String scheme186 = intent.getData().getScheme();
+                    if ("http".equals(scheme186) || "https".equals(scheme186)
+                            || "tg".equals(scheme186) || "whatsapp".equals(scheme186)) {
+                        String caller186 = BActivityThread.getAppPackageName();
+                        String target186 = null;
+                        ComponentName comp186 = intent.getComponent();
+                        if (intent.getPackage() != null) {
+                            target186 = intent.getPackage();
+                        } else if (comp186 != null) {
+                            target186 = comp186.getPackageName();
+                        }
+                        if (target186 == null) {
+                            String host186 = intent.getData().getHost();
+                            if (host186 != null) {
+                                if (host186.equals("t.me") || host186.equals("telegram.me")
+                                        || host186.equals("telegram.dog")) {
+                                    target186 = "org.telegram.messenger";
+                                } else if (host186.equals("wa.me") || host186.equals("chat.whatsapp.com")
+                                        || host186.equals("api.whatsapp.com")) {
+                                    target186 = "com.whatsapp";
+                                }
+                            }
+                            if (target186 == null && "tg".equals(scheme186)) {
+                                target186 = "org.telegram.messenger";
+                            } else if (target186 == null && "whatsapp".equals(scheme186)) {
+                                target186 = "com.whatsapp";
+                            }
+                        }
+                        boolean escape186 = false;
+                        if (target186 != null) {
+                            if (!target186.equals(caller186)
+                                    && !isBrowserPkg186(target186)
+                                    && !BlackBoxCore.get().isInstalled(target186, BActivityThread.getUserId())) {
+                                escape186 = true;
+                            }
+                        } else if (!isBrowserPkg186(caller186)) {
+                            // Plain web link: see where the virtual
+                            // resolve would send it. A specific
+                            // cloned app claiming the link keeps it
+                            // inside, and so does the caller itself;
+                            // a cloned browser (or no handler at
+                            // all) means the link belongs to the
+                            // real browser outside.
+                            ResolveInfo ri186 = BlackBoxCore.getBPackageManager().resolveActivity(
+                                    intent, GET_META_DATA,
+                                    StartActivityCompat.getResolvedType(args),
+                                    BActivityThread.getUserId());
+                            if (ri186 == null || ri186.activityInfo == null
+                                    || isBrowserPkg186(ri186.activityInfo.packageName)) {
+                                escape186 = true;
+                            }
+                        }
+                        if (escape186) {
+                            BlackBoxCore.traceInitPublic(BlackBoxCore.getContext(),
+                                    "EscapeOut186: from=" + caller186
+                                            + " target=" + target186
+                                            + " data=" + intent.getDataString());
+                            intent.setComponent(null);
+                            intent.setPackage(null);
+                            return method.invoke(who, args);
+                        }
+                    }
+                }
+            } catch (Throwable ignored) { }
             if (ComponentUtils.isRequestInstall(intent)) {
                 File file = FileProviderHandler.convertFile(BActivityThread.getApplication(), intent.getData());
                 
@@ -208,6 +299,39 @@ public class ActivityManagerCommonProxy {
                     StartActivityCompat.getFlags(args),
                     StartActivityCompat.getOptions(args));
             return 0;
+        }
+
+        // v1.0.186: known browser packages — a web link whose only
+        // virtual handler is one of these is browser-bound, not
+        // addressed to a specific cloned app.
+        private static boolean isBrowserPkg186(String pkg) {
+            if (pkg == null) {
+                return false;
+            }
+            switch (pkg) {
+                case "com.android.chrome":
+                case "com.chrome.beta":
+                case "com.chrome.dev":
+                case "com.chrome.canary":
+                case "org.mozilla.firefox":
+                case "org.mozilla.firefox_beta":
+                case "org.mozilla.fenix":
+                case "com.opera.browser":
+                case "com.opera.mini.native":
+                case "com.microsoft.emmx":
+                case "com.brave.browser":
+                case "com.sec.android.app.sbrowser":
+                case "com.UCMobile.intl":
+                case "com.kiwibrowser.browser":
+                case "com.vivaldi.browser":
+                case "com.mi.globalbrowser":
+                case "com.huawei.browser":
+                case "com.yandex.browser":
+                case "com.duckduckgo.mobile.android":
+                    return true;
+                default:
+                    return false;
+            }
         }
 
         private Intent getIntent(Object[] args) {

@@ -1,7 +1,7 @@
 # CloneMe — AI Handover Guide
 
 > For any AI assistant or developer picking up this project cold. Read this first.
-> Last updated: 2026-12-02, at version **1.0.185** (versionCode 170).
+> Last updated: 2026-12-03, at version **1.0.186** (versionCode 171).
 
 > ⭐ **KEEP THIS FILE CURRENT — standing rule from the owner.**
 > This document is the project's memory. **Every release MUST update it in the
@@ -1608,6 +1608,72 @@ When they disagree, the user is right and the report is lying.
   (2026-11-30 13:33); auto-reports make it
   redundant. The launch_ok/launch_fail health
   markers are unchanged.
+
+- **v1.0.186** — **Generalised link escape:
+  links whose target app is not cloned open
+  OUTSIDE, in the real app / real browser**
+  (owner's problem report + direct order
+  2026-12-03 ~19:02). The owner reported
+  that links tapped inside the Facebook
+  clone did nothing at all, and ordered the
+  general rule: a link whose target is not
+  cloned inside CloneMe must open directly
+  in the external (real) app/browser. The
+  .184 escape only covered Telegram /
+  WhatsApp hosts while their target WAS
+  cloned; every other link went through
+  the virtual resolve, which hands it to
+  whatever cloned handler claims the
+  scheme — usually the cloned Chrome,
+  which never launches (see §7 item 1's
+  family) — so the tap silently died.
+  **Change (one file,
+  `ActivityManagerCommonProxy.java` —
+  BAMS untouched):** in
+  `StartActivity.hook`, right after the
+  untouched .184 block, a new block handles
+  ACTION_VIEW intents with http / https /
+  tg / whatsapp data. It finds the app the
+  link is FOR: an explicit package /
+  component, the .184 deep-link hosts
+  (t.me family → org.telegram.messenger,
+  wa.me family → com.whatsapp), the tg /
+  whatsapp schemes, or — for a plain web
+  link — the handler the virtual resolve
+  would pick. If that target is NOT
+  installed inside the virtual space, the
+  intent is passed to the real AMS
+  unpinned (component and package cleared),
+  so the host's real app or real browser
+  opens it — traced `EscapeOut186:`. A
+  plain web link whose only virtual handler
+  is a known cloned browser (package list
+  in `isBrowserPkg186`) escapes the same
+  way: the link is not FOR the cloned
+  browser, and the owner explicitly wants
+  web links to use the real external
+  Chrome. If the target IS cloned, nothing
+  changes — .184 routing and the normal
+  virtual flow keep their behaviour. The
+  caller's own internal navigation
+  (explicit component in its own package,
+  or a resolve landing back on the caller)
+  is never touched, and a guest browser's
+  own navigation stays inside. NOT in this
+  build: the queued Chrome-clone crash fix
+  (JniAndroid nativeLoadLibrary at
+  attachBaseContext) — that is a separate
+  later build, so this verdict is
+  attributable to the link rule alone.
+  **First evidence:** owner taps links
+  inside the Facebook clone — a Telegram /
+  WhatsApp link whose target is not cloned,
+  a YouTube or news link, a plain website
+  link — expect the REAL app or the REAL
+  Chrome to open; `EscapeOut186:` lines in
+  the next auto-report. Links to cloned
+  targets (e.g. Messenger clone) must still
+  open inside as before.
 
 - **v1.0.185** — **Task proliferation fix:
   one Recents task per clone** (owner's
@@ -3282,6 +3348,34 @@ When they disagree, the user is right and the report is lying.
    evidence to check:** a photo post and the
    previously failing AYAN video inside the
    Facebook clone on .173.
+9. **Links tapped inside a clone died
+   silently — generalised escape shipped in
+   v1.0.186, verdict pending.** Owner's
+   report 2026-12-03: links inside the
+   Facebook clone (web links, Telegram /
+   WhatsApp / other app links) did nothing
+   at all. The .184 escape covered only
+   Telegram / WhatsApp hosts with a cloned
+   target; everything else fell to the
+   virtual resolve, which routes web links
+   into the cloned Chrome — and the Chrome
+   clone never launches (item 1's family),
+   so the tap died with no visible result.
+   v1.0.186 generalises the rule in
+   `ActivityManagerCommonProxy` (see §6):
+   a link whose target app is not cloned
+   inside now escapes to the real app /
+   real browser, and a plain web link whose
+   only virtual handler is a cloned browser
+   escapes to the real browser too; cloned
+   targets keep the existing routing.
+   **First evidence to check:** the owner's
+   taps on .186 (real Chrome / real app
+   opens) and `EscapeOut186:` lines in the
+   next auto-report. The Chrome clone's own
+   crash (JniAndroid nativeLoadLibrary) is
+   still open — item 1; it is a separate
+   queued build, NOT part of .186.
 
 **Fixed in v1.0.150 — do not chase again:** the com.facebook.aura
 "Missing ComponentInfo!" crash (malformed ResolveInfo from the virtual
