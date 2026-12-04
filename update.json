@@ -1,6 +1,6 @@
 {
-  "versionCode": 172,
-  "versionName": "1.0.187",
-  "apkUrl": "https://github.com/gen26k-del/cloner-app/releases/download/v1.0.187/CloneMe-v1.0.187.apk",
-  "notes": "Dead-clone recovery: clones killed while the phone is idle now recover cleanly — launches no longer hang on dead records or come back to a black screen, and dead processes and stale tasks are cleaned up."
+  "versionCode": 173,
+  "versionName": "1.0.188",
+  "apkUrl": "https://github.com/gen26k-del/cloner-app/releases/download/v1.0.188/CloneMe-v1.0.188.apk",
+  "notes": "Chrome clone fix: Chrome died while opening because Chromium's built-in JNI check failed inside the clone — this build restores Chrome's real shared-library (Trichrome) pairing in the clone's app info so the Chrome clone can open. If Chrome opens but a tab later dies while browsing, that is a separate older issue — please report it."
 }
