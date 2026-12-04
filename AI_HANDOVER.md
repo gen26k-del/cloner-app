@@ -1,7 +1,7 @@
 # CloneMe — AI Handover Guide
 
 > For any AI assistant or developer picking up this project cold. Read this first.
-> Last updated: 2026-12-03, at version **1.0.187** (versionCode 172).
+> Last updated: 2026-12-04, at version **1.0.188** (versionCode 173).
 
 > ⭐ **KEEP THIS FILE CURRENT — standing rule from the owner.**
 > This document is the project's memory. **Every release MUST update it in the
@@ -1609,6 +1609,76 @@ When they disagree, the user is right and the report is lying.
   redundant. The launch_ok/launch_fail health
   markers are unchanged.
 
+- **v1.0.188** — **Chrome clone opens:
+  restore the real shared-library list for
+  Chromium guests** (owner's direct order
+  2026-12-04 — "Chrome browser তো open হয়
+  না এখনো"). **Root cause (evidence chain
+  complete):** the v1.0.183 capture finally
+  named the Java exception behind the
+  native abort — `java.lang.RuntimeException:
+  JNI Zero multiplexing hashes do not align.
+  Native: 3028169598330465074 or 0 Java:
+  -1342368867978202775 or 0`, thrown by
+  `org.jni_zero.JniZero.
+  crashIfMultiplexingMisaligned` from
+  `LinkerJni.nativeLoadLibrary`, called in
+  `SplitChromeApplication.attachBaseContext`
+  during guest bind — so the Chrome clone
+  died in the middle of EVERY bind and
+  never opened at all. Per Chromium's
+  jni_zero source, that check reflectively
+  reads the hashes from the build-generated
+  class `J.N`; the Java `J.N` and
+  libchrome.so are a matched pair delivered
+  through Chrome's **shared library APK**
+  (on this device the Trichrome library
+  APK — this codebase already knew the
+  real Chrome lib dir holds no standalone
+  libchrome.so, "লাইব্রেরি APK-র ভেতরে",
+  see the nativeLibraryDir redirect in the
+  same function). But `PackageManagerCompat.
+  generateApplicationInfo` let `fixJar()`
+  REPLACE `ApplicationInfo.sharedLibraryFiles`
+  with only the Apache legacy jar — for
+  every guest — so the guest's LoadedApk
+  classloader was built WITHOUT the shared
+  library APK and paired an unmatched `J.N`
+  with libchrome.so. (The split fields are
+  restored from the real ApplicationInfo in
+  the same function; sharedLibraryFiles
+  never was.) **Change (one file,
+  `PackageManagerCompat.java`; BAMS
+  untouched; no native hooks):** for
+  Chromium packages only (the existing
+  `isChromiumPkg` test — name contains
+  chrome/brave), capture the real
+  sharedLibraryFiles before `fixJar()` runs
+  (live host-PM `realAi` first — the same
+  source as the split restoration — else
+  the package's own list), and after
+  `fixJar()` restore them merged ahead of
+  fixJar's entry, traced `ChromeLibs188:`.
+  Non-Chromium guests' ApplicationInfo is
+  byte-identical to before. Companion:
+  `ChromeLibs188` added to the smart
+  report's diagnosis/rare keyword lists
+  (SmartReport.kt). NOT in this build: the
+  renderer deaths of §7 item 1 (Chrome
+  child processes) — if Chrome now opens
+  but tabs later die while browsing, that
+  is that separate, older problem; the
+  .185 task fix, the .186 EscapeOut186
+  block and the .187 PR #75 port are all
+  untouched. **First evidence to check:**
+  a `ChromeLibs188:` line naming the
+  Trichrome APK path, NO new
+  `last_crash_com.android.chrome.txt` /
+  JniAndroid abort on a Chrome tap, the
+  report's Chrome trace reaching
+  onResume — and the owner's verdict:
+  the Chrome clone opens and loads a page.
+
 - **v1.0.187** — **Dead-clone recovery:
   port of NewBlackbox PR #75** (owner's
   direct order 2026-12-03 ~22:07, after the
@@ -2771,7 +2841,17 @@ When they disagree, the user is right and the report is lying.
 
 ## 7. Open problems (start here)
 
-1. **Chrome clone crashes while browsing / on YouTube.** The browser process
+1. **Chrome clone — two layers.** (a) **Bind-time abort (targeted in
+   v1.0.188, verdict pending):** since the v1.0.180-era reports the clone
+   did not open AT ALL — it died mid-bind in `LinkerJni.nativeLoadLibrary`
+   with Chromium's JNI Zero hash check ("JNI Zero multiplexing hashes do
+   not align"; the exception was named by the v1.0.183 capture, the fix
+   and full evidence chain are in the §6 v1.0.188 entry: `fixJar()` was
+   stripping the shared library / Trichrome APK out of the guest's
+   ApplicationInfo). First evidence: `ChromeLibs188:` lines, no new
+   Chrome crash file, Chrome's trace reaching onResume, and the owner
+   opening the clone and loading a page. (b) **Renderer deaths while
+   browsing / on YouTube (older, still open):** the browser process
    stays alive, but tab renderers die (`primaryMainFrameRenderProcessGone`,
    termination status 0; native `_exit(0)` traces from `ChildProcessMain`).
    Long-standing across many versions; mitigations exist (RELRO nulling,
@@ -3457,9 +3537,9 @@ When they disagree, the user is right and the report is lying.
    taps on .186 (real Chrome / real app
    opens) and `EscapeOut186:` lines in the
    next auto-report. The Chrome clone's own
-   crash (JniAndroid nativeLoadLibrary) is
-   still open — item 1; it is a separate
-   queued build, NOT part of .186.
+   bind-time crash (JniAndroid
+   nativeLoadLibrary) is item 1(a) —
+   targeted separately in v1.0.188.
 
 **Fixed in v1.0.150 — do not chase again:** the com.facebook.aura
 "Missing ComponentInfo!" crash (malformed ResolveInfo from the virtual

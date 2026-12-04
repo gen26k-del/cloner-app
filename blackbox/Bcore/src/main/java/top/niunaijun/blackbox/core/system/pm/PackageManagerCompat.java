@@ -402,7 +402,52 @@ public class PackageManagerCompat {
                 BRApplicationInfoN.get(ai)._set_credentialProtectedDataDir(ai.dataDir);
             }
         }
+        // v1.0.188: for Chromium guests, capture the REAL shared-library list
+        // before fixJar() replaces sharedLibraryFiles below. Chrome's Java
+        // JNI registration (the build-generated class J.N, read reflectively
+        // by org.jni_zero.JniZero.crashIfMultiplexingMisaligned) and
+        // libchrome.so are a matched pair delivered through the shared
+        // library APK (on this device the Trichrome library APK — the real
+        // Chrome lib dir holds no standalone libchrome.so, see the
+        // nativeLibraryDir note above). fixJar() drops that APK from the
+        // guest's ApplicationInfo, so the guest classloader pairs an
+        // unmatched J.N with libchrome.so and Chrome aborts inside
+        // LinkerJni.nativeLoadLibrary with "JNI Zero multiplexing hashes do
+        // not align" (the Java exception finally named by the v1.0.183
+        // capture; deterministic on every Chrome bind since). Prefer the
+        // live host-PM list (the same source the split fields above are
+        // restored from); fall back to the list the package carries.
+        String[] chromiumSharedLibs188 = null;
+        if (isChromiumPkg) {
+            if (realAi != null && realAi.sharedLibraryFiles != null
+                    && realAi.sharedLibraryFiles.length > 0) {
+                chromiumSharedLibs188 = realAi.sharedLibraryFiles;
+            } else if (ai.sharedLibraryFiles != null && ai.sharedLibraryFiles.length > 0) {
+                chromiumSharedLibs188 = ai.sharedLibraryFiles;
+            }
+        }
         fixJar(ai);
+        if (isChromiumPkg && chromiumSharedLibs188 != null) {
+            // Restore the real shared libraries (real order first), keeping
+            // the entry fixJar() added. Non-Chromium guests are unchanged.
+            java.util.LinkedHashSet<String> merged188 = new java.util.LinkedHashSet<>();
+            for (String s : chromiumSharedLibs188) {
+                if (s != null) merged188.add(s);
+            }
+            if (ai.sharedLibraryFiles != null) {
+                for (String s : ai.sharedLibraryFiles) {
+                    if (s != null) merged188.add(s);
+                }
+            }
+            ai.sharedLibraryFiles = merged188.toArray(new String[0]);
+            try {
+                BlackBoxCore.traceInitPublic(BlackBoxCore.getContext(),
+                        "ChromeLibs188: pkg=" + ai.packageName
+                                + " sharedLibs=" + ai.sharedLibraryFiles.length
+                                + " first=" + ai.sharedLibraryFiles[0]);
+            } catch (Throwable ignored) {
+            }
+        }
         return ai;
     }
 
