@@ -1,7 +1,7 @@
 # CloneMe — AI Handover Guide
 
 > For any AI assistant or developer picking up this project cold. Read this first.
-> Last updated: 2026-12-04, at version **1.0.188** (versionCode 173).
+> Last updated: 2026-12-04, at version **1.0.189** (versionCode 174).
 
 > ⭐ **KEEP THIS FILE CURRENT — standing rule from the owner.**
 > This document is the project's memory. **Every release MUST update it in the
@@ -1608,6 +1608,80 @@ When they disagree, the user is right and the report is lying.
   (2026-11-30 13:33); auto-reports make it
   redundant. The launch_ok/launch_fail health
   markers are unchanged.
+
+- **v1.0.189** — **Facebook-wrapped Telegram
+  links escape — through a chooser** (owner's
+  report 2026-12-04 18:22: a Telegram link
+  tapped inside the Facebook clone did not
+  open at all; the real Telegram app IS
+  installed and there is NO Telegram clone,
+  so the v1.0.186 escape should have fired —
+  it never could). **Root cause (code
+  evidence):** katana never fires the raw
+  target URL. Outbound links are wrapped by
+  Facebook's link shim, so the intent that
+  reaches `StartActivity.hook` carries data
+  `https://l.facebook.com/l.php?u=<urlencoded
+  target>` — host `l.facebook.com`, not
+  `t.me`. The .184 block keys on the
+  wrapper's host and misses; the .186 block
+  classifies the wrapper as a plain web
+  link, and the virtual resolve hands it
+  back to katana itself (its in-app browser
+  claims the shim hosts), so the tap never
+  leaves the clone; the l.php redirect then
+  happens inside the WebView as a page
+  navigation and never re-enters the hook
+  as a t.me intent. **Change (one file,
+  `ActivityManagerCommonProxy.java`; BAMS
+  untouched):** a new block BEFORE the .184
+  block — when an ACTION_VIEW http(s)
+  intent's data host is `l.facebook.com` or
+  `lm.facebook.com`, decode the `u` query
+  parameter and re-evaluate THAT target
+  under the .186 rule with the same
+  host/scheme table (t.me family →
+  org.telegram.messenger, wa.me family →
+  com.whatsapp, tg / whatsapp schemes). If
+  the unwrapped target's app is NOT cloned,
+  the intent handed to the real AMS is a
+  **chooser** (`Intent.createChooser`,
+  title "Open with", no package forced)
+  wrapping a fresh VIEW intent for the
+  unwrapped URL — owner's order 2026-12-04
+  18:27: TWO Telegrams live outside CloneMe
+  (the main app and the phone's own HiOS
+  twin) and he wants to pick each time, not
+  be silently routed to one. If the target
+  IS cloned, the data is rewritten to the
+  unwrapped URL and the intent falls
+  through, so the .184 block routes it into
+  the clone as before. No `u`, or an
+  unwrapped target mapping to no known app,
+  leaves the intent completely untouched.
+  Traced `UnwrapFb189:` (`chooser=true` on
+  the escape path, `cloned=true` on the
+  fall-through). Companion (same pattern as
+  v1.0.188): `UnwrapFb189` added to the
+  smart report's diagnosis/rare keyword
+  lists (SmartReport.kt) — note the .186
+  entry's expected `EscapeOut186:` report
+  lines could never surface for the same
+  reason: that keyword was never added to
+  the lists. NOT in this build: the .186
+  block's own escape for RAW (unwrapped)
+  links is unchanged (still passes unpinned
+  to the real AMS, no chooser); the Chrome
+  fix, notifications and the watchdog are
+  untouched. **First evidence to check:**
+  the owner taps a Telegram link inside the
+  Facebook clone — expect the system "Open
+  with" picker listing BOTH Telegrams
+  (main + HiOS twin); an `UnwrapFb189:
+  ... chooser=true` line in the next
+  auto-report; a wrapped WhatsApp link
+  (WhatsApp IS cloned) still opening inside
+  the WhatsApp clone.
 
 - **v1.0.188** — **Chrome clone opens:
   restore the real shared-library list for
@@ -3540,6 +3614,22 @@ When they disagree, the user is right and the report is lying.
    bind-time crash (JniAndroid
    nativeLoadLibrary) is item 1(a) —
    targeted separately in v1.0.188.
+   **Update (v1.0.189, 2026-12-04):** the
+   owner's .186 verdict arrived — Telegram
+   links inside the Facebook clone STILL did
+   nothing. Cause: Facebook wraps outbound
+   links via l.facebook.com/l.php?u=…, so
+   the hook only ever saw the shim host and
+   neither escape block could fire (see §6
+   v1.0.189). v1.0.189 unwraps the shim and
+   escapes through a system chooser (two
+   Telegrams outside CloneMe — main app +
+   HiOS twin — the owner picks each time).
+   **First evidence:** `UnwrapFb189:` lines
+   in the next auto-report and the owner's
+   tap test. The RAW-link escape in the .186
+   block still passes unpinned without a
+   chooser — unchanged.
 
 **Fixed in v1.0.150 — do not chase again:** the com.facebook.aura
 "Missing ComponentInfo!" crash (malformed ResolveInfo from the virtual

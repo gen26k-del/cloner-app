@@ -57,6 +57,108 @@ public class ActivityManagerCommonProxy {
             if (intent.getParcelableExtra("_B_|_target_") != null) {
                 return method.invoke(who, args);
             }
+            // v1.0.189: Facebook link-shim unwrap (owner's report
+            // 2026-12-04 18:22 — a Telegram link tapped inside the
+            // Facebook clone did not open at all, although the real
+            // Telegram app IS installed on the phone and there is NO
+            // Telegram clone). Root cause: katana never fires the
+            // raw target URL — outbound links are wrapped by
+            // Facebook's link shim, so the intent reaching this hook
+            // carries data https://l.facebook.com/l.php?u=<urlencoded
+            // target> and its host is l.facebook.com, not t.me. The
+            // .184 block keys on the wrapper's host and misses; the
+            // .186 block classifies the wrapper as a plain web link
+            // and the virtual resolve hands it back to katana itself
+            // (its in-app browser claims the shim hosts), so the tap
+            // never leaves the clone — the l.php redirect then
+            // happens inside the WebView as a page navigation and
+            // never re-enters this hook as a t.me intent. Fix: when
+            // the data host is a Facebook shim host (l.facebook.com
+            // / lm.facebook.com), decode the `u` parameter and
+            // re-evaluate THAT target under the .186 rule, using the
+            // same host/scheme table. If the unwrapped target's app
+            // is NOT cloned, escape to the real AMS — as a CHOOSER
+            // intent, not a silent route (owner's order 2026-12-04
+            // 18:27: two Telegrams live outside CloneMe, the main
+            // app and the phone's HiOS twin, and he picks each
+            // time). If the target IS cloned, rewrite the data to
+            // the unwrapped URL and fall through, so the .184 block
+            // below routes it into the clone as before. No `u`, or
+            // an unwrapped target that maps to no known app, leaves
+            // the intent completely untouched.
+            try {
+                if (Intent.ACTION_VIEW.equals(intent.getAction())
+                        && intent.getData() != null
+                        && ("http".equals(intent.getData().getScheme())
+                                || "https".equals(intent.getData().getScheme()))) {
+                    String shimHost189 = intent.getData().getHost();
+                    if ("l.facebook.com".equals(shimHost189)
+                            || "lm.facebook.com".equals(shimHost189)) {
+                        String unwrapped189 = intent.getData().getQueryParameter("u");
+                        if (unwrapped189 != null && unwrapped189.length() > 0) {
+                            Uri targetUri189 = Uri.parse(unwrapped189);
+                            String targetScheme189 = targetUri189.getScheme();
+                            String targetHost189 = targetUri189.getHost();
+                            String targetPkg189 = null;
+                            if (targetHost189 != null) {
+                                if (targetHost189.equals("t.me") || targetHost189.equals("telegram.me")
+                                        || targetHost189.equals("telegram.dog")) {
+                                    targetPkg189 = "org.telegram.messenger";
+                                } else if (targetHost189.equals("wa.me") || targetHost189.equals("chat.whatsapp.com")
+                                        || targetHost189.equals("api.whatsapp.com")) {
+                                    targetPkg189 = "com.whatsapp";
+                                }
+                            }
+                            if (targetPkg189 == null && "tg".equals(targetScheme189)) {
+                                targetPkg189 = "org.telegram.messenger";
+                            } else if (targetPkg189 == null && "whatsapp".equals(targetScheme189)) {
+                                targetPkg189 = "com.whatsapp";
+                            }
+                            if (targetPkg189 != null) {
+                                String caller189 = BActivityThread.getAppPackageName();
+                                if (!targetPkg189.equals(caller189)
+                                        && !isBrowserPkg186(targetPkg189)
+                                        && !BlackBoxCore.get().isInstalled(targetPkg189, BActivityThread.getUserId())) {
+                                    // Owner's order 2026-12-04 18:27: do
+                                    // NOT silently pick one external app
+                                    // — he has TWO Telegrams outside
+                                    // CloneMe (the main app and the
+                                    // phone's own HiOS twin) and wants
+                                    // to choose each time. Hand the real
+                                    // AMS a chooser intent (no package
+                                    // forced) wrapping a fresh VIEW
+                                    // intent for the unwrapped URL, so
+                                    // the system picker lists every real
+                                    // handler. The chooser replaces the
+                                    // wrapper intent in the args slot
+                                    // (found by identity — the same slot
+                                    // this hook has always mutated).
+                                    Intent target189 = new Intent(Intent.ACTION_VIEW, targetUri189);
+                                    Intent chooser189 = Intent.createChooser(target189, "Open with");
+                                    BlackBoxCore.traceInitPublic(BlackBoxCore.getContext(),
+                                            "UnwrapFb189: from=" + caller189
+                                                    + " shim=" + shimHost189
+                                                    + " target=" + targetPkg189
+                                                    + " chooser=true data=" + unwrapped189);
+                                    for (int i189 = 0; i189 < args.length; i189++) {
+                                        if (args[i189] == intent) {
+                                            args[i189] = chooser189;
+                                            break;
+                                        }
+                                    }
+                                    return method.invoke(who, args);
+                                }
+                                BlackBoxCore.traceInitPublic(BlackBoxCore.getContext(),
+                                        "UnwrapFb189: from=" + caller189
+                                                + " shim=" + shimHost189
+                                                + " target=" + targetPkg189
+                                                + " cloned=true data=" + unwrapped189);
+                                intent.setData(targetUri189);
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) { }
             // v1.0.184: link escape (owner's order 2026-11-30 22:34) —
             // Telegram / WhatsApp invite links tapped inside a clone
             // (e.g. a group link posted in the Facebook clone) must
