@@ -82,9 +82,9 @@ class BlackBoxCloneEngine : CloneEngine {
     }
 
     /** ডাউনলোড করা APK ফাইল থেকে ভার্চুয়াল অ্যাপ ইনস্টল করে */
-    fun installApk(apkFile: File): Result<Unit> = runCatching {
+    fun installApk(apkFile: File, userId: Int = 0): Result<Unit> = runCatching {
         require(apkFile.exists()) { "APK file not found: ${apkFile.path}" }
-        val result = core().installPackageAsUser(apkFile, 0)
+        val result = core().installPackageAsUser(apkFile, userId)
         if (!result.success) {
             throw IllegalStateException(result.msg ?: "Install failed")
         }

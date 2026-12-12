@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <!-- Lab is the launcher entry; MainActivity (clone home) is
+             opened from inside Lab so real GMS never auto-installs
+             before the microG test. -->
+        <activity
+            android:name=".LabActivity"
+            android:exported="true"
+            android:label="CloneMe Lab">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter tools:node="removeAll" />
+        </activity>
+    </application>
+</manifest>

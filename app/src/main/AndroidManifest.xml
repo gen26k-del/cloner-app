@@ -19,7 +19,7 @@
     <application
         android:name=".ClonerApp"
         android:allowBackup="false"
-        android:label="CloneMe"
+        android:label="${appLabel}"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">

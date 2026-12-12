@@ -65,8 +65,25 @@ android {
         // BlackBox ফর্ক ইচ্ছা করে targetSdk 28 রাখে — নতুন Android-এর
         // আচরণ পরিবর্তনে hook ভাঙা এড়াতে। ব্যক্তিগত ব্যবহারে ঠিক আছে।
         targetSdk = 28
-        versionCode = 174
-        versionName = "1.0.189"
+        versionCode = 175
+        versionName = "1.0.190"
+    }
+
+    // Lab edition (2026-12-12, rifa approved): separate test app that
+    // installs BESIDE the real CloneMe (own package/UID/data), so the
+    // microG experiment can never touch his working Facebook clone.
+    flavorDimensions += "edition"
+    productFlavors {
+        create("main") {
+            dimension = "edition"
+            manifestPlaceholders["appLabel"] = "CloneMe"
+        }
+        create("lab") {
+            dimension = "edition"
+            applicationIdSuffix = ".lab"
+            versionNameSuffix = "-lab"
+            manifestPlaceholders["appLabel"] = "CloneMe Lab"
+        }
     }
 
     compileOptions {

@@ -21,6 +21,20 @@ fun buildSmartReportText(ctx: Context, cloneList: List<CloneId>, gms: String): S
     sb.append("Time: ${java.util.Date()}\nVersion: $ver\n")
     sb.append("Engine: ${if (Engine.current.isReady()) "on" else "off"}\n")
     sb.append("GMS: $gms\n")
+    // Lab/microG diagnostics: is a virtual com.google.android.gms
+    // present, and is it microG (versionName 0.3.x) or real GMS?
+    runCatching {
+        val core = BlackBoxCore.get()
+        for (uid in 0..2) {
+            val present = runCatching { core.isInstalled("com.google.android.gms", uid) }.getOrDefault(false)
+            val vname = if (present) runCatching {
+                BlackBoxCore.getBPackageManager()
+                    .getPackageInfo("com.google.android.gms", 0, uid)?.versionName
+            }.getOrNull() else null
+            sb.append("MicroG: user$uid present=$present version=${vname ?: "-"}\n")
+        }
+        sb.append("Package: ${ctx.packageName}\n")
+    }
     // বাইরের স্টোরেজ যাচাই (আগে /dev/null পাওয়া গিয়েছিল)
     val ext = runCatching { ctx.getExternalFilesDir(null) }.getOrNull()
     sb.append("External storage: ${ext?.absolutePath ?: "null (not found)"}\n")
