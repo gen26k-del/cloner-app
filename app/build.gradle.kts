@@ -110,3 +110,19 @@ dependencies {
     // BlackBox ভার্চুয়াল ইঞ্জিন
     implementation(project(":blackbox:Bcore"))
 }
+
+// Lab CI: the workflow uploads app/build/outputs/apk/debug/app-debug.apk
+// and the GitHub integration cannot edit workflow files, so copy the
+// lab APK to that path after the lab build.
+tasks.named("assembleLabDebug") {
+    doLast {
+        val src = layout.buildDirectory
+            .file("outputs/apk/lab/debug/app-lab-debug.apk").get().asFile
+        val dstDir = layout.buildDirectory
+            .dir("outputs/apk/debug").get().asFile
+        if (src.exists()) {
+            dstDir.mkdirs()
+            src.copyTo(File(dstDir, "app-debug.apk"), overwrite = true)
+        }
+    }
+}
