@@ -114,8 +114,8 @@ dependencies {
 // Lab CI: the workflow uploads app/build/outputs/apk/debug/app-debug.apk
 // and the GitHub integration cannot edit workflow files, so copy the
 // lab APK to that path after the lab build.
-tasks.named("assembleLabDebug") {
-    doLast {
+tasks.configureEach {
+    if (name == "assembleLabDebug") doLast {
         val src = layout.buildDirectory
             .file("outputs/apk/lab/debug/app-lab-debug.apk").get().asFile
         val dstDir = layout.buildDirectory
