@@ -74,7 +74,7 @@ android {
     // microG experiment can never touch his working Facebook clone.
     flavorDimensions += "edition"
     productFlavors {
-        create("main") {
+        create("standard") {
             dimension = "edition"
             manifestPlaceholders["appLabel"] = "CloneMe"
         }
