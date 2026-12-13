@@ -961,6 +961,7 @@ public class BActivityThread extends IBActivityThread.Stub {
             onBeforeApplicationOnCreate(packageName, processName, application);
             AppInstrumentation.get().callApplicationOnCreate(application);
             onAfterApplicationOnCreate(packageName, processName, application);
+            installLabCrashCapture(packageName, processName);
 
             // v1.0.79: পুরনো সিস্টেম-লিংকার ব্লক সরানো হয়েছে — এটা কখনো কাজ করে
             // না (packageContext.getClassLoader()-এ LibraryLoader পাওয়া যায় না),
@@ -1809,6 +1810,53 @@ public class BActivityThread extends IBActivityThread.Stub {
         for (AppLifecycleCallback appLifecycleCallback : BlackBoxCore.get().getAppLifecycleCallbacks()) {
             appLifecycleCallback.afterApplicationOnCreate(packageName, processName, application, BActivityThread.getUserId());
         }
+    }
+
+    // Lab 1.0.198: guest crash capture. Phone verdict on 1.0.197:
+    // Gemini "crashes", nothing visible. The host handler installed
+    // in ClonerApp.onCreate runs BEFORE the guest Application, so a
+    // guest that installs its own handler replaces it and the crash
+    // is lost. Re-wrap AFTER guest onCreate (Lab host only): append
+    // the stack to host cacheDir/lab_crashes.txt, which Lab
+    // Diagnostics reads, then delegate to the previous handler so
+    // guest/host crash behaviour is unchanged.
+    private static volatile boolean sLabCrashCaptureInstalled = false;
+
+    private void installLabCrashCapture(final String packageName, final String processName) {
+        try {
+            Context host = top.niunaijun.blackbox.BlackBoxCore.getContext();
+            if (host == null || !host.getPackageName().endsWith(".lab")) return;
+            if (sLabCrashCaptureInstalled) return;
+            sLabCrashCaptureInstalled = true;
+            final File crashFile = new File(host.getCacheDir(), "lab_crashes.txt");
+            final Thread.UncaughtExceptionHandler previous =
+                    Thread.getDefaultUncaughtExceptionHandler();
+            Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
+                try {
+                    java.io.StringWriter sw = new java.io.StringWriter();
+                    throwable.printStackTrace(new java.io.PrintWriter(sw));
+                    String entry = "\n=== " + new java.util.Date()
+                            + " guest=" + packageName + " process=" + processName
+                            + " thread=" + thread.getName() + " ===\n" + sw;
+                    synchronized (BActivityThread.class) {
+                        String prev = "";
+                        if (crashFile.exists() && crashFile.length() > 0) {
+                            byte[] buf = new byte[(int) Math.min(crashFile.length(), 32768)];
+                            try (FileInputStream in = new FileInputStream(crashFile)) {
+                                long skip = crashFile.length() - buf.length;
+                                if (skip > 0) in.skip(skip);
+                                int read = in.read(buf);
+                                if (read > 0) prev = new String(buf, 0, read, StandardCharsets.UTF_8);
+                            }
+                        }
+                        try (FileOutputStream out = new FileOutputStream(crashFile, false)) {
+                            out.write((prev + entry).getBytes(StandardCharsets.UTF_8));
+                        }
+                    }
+                } catch (Throwable ignored) { }
+                if (previous != null) previous.uncaughtException(thread, throwable);
+            });
+        } catch (Throwable ignored) { }
     }
 
     

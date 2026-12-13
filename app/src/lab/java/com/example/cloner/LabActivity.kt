@@ -312,6 +312,66 @@ private fun LabScreen() {
                             appendLine("Last launches:")
                             LabMicroG.launchTrace(ctx).forEach { appendLine(" $it") }
                         }
+                        // Lab 1.0.198: last crash + process-death
+                        // reasons, so a guest crash (Gemini) leaves
+                        // evidence rifa can screenshot.
+                        runCatching {
+                            appendLine("Last crash:")
+                            val crashes = File(ctx.cacheDir, "lab_crashes.txt")
+                            val newest = ctx.cacheDir.listFiles()
+                                ?.filter { it.name.startsWith("last_crash_") }
+                                ?.maxByOrNull { it.lastModified() }
+                            when {
+                                crashes.exists() && crashes.length() > 0 ->
+                                    appendLine(crashes.readText().takeLast(3000))
+                                newest != null ->
+                                    appendLine(newest.readText().takeLast(3000))
+                                else -> appendLine(" none captured yet")
+                            }
+                        }
+                        runCatching {
+                            appendLine("Process exits (host):")
+                            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                                val am = ctx.getSystemService(android.app.ActivityManager::class.java)
+                                val reasons = am?.getHistoricalProcessExitReasons(
+                                    ctx.packageName, 0, 5) ?: emptyList()
+                                if (reasons.isEmpty()) appendLine(" none")
+                                reasons.forEach { r ->
+                                    appendLine(
+                                        " ${java.util.Date(r.timestamp)} proc=${r.processName}" +
+                                            " reason=${r.reason} status=${r.status}" +
+                                            " desc=${r.description ?: "-"}")
+                                }
+                            } else {
+                                appendLine(" not available on this Android version")
+                            }
+                        }
+                        // microG check-in/GCM: no exposed config API
+                        // found in pinned build, so surface state
+                        // instead of writing unknown prefs. List
+                        // microG shared_prefs files in its virtual
+                        // data dir + whether check-in/GCM keys exist.
+                        runCatching {
+                            val dataDir = BlackBoxCore.getBPackageManager()
+                                .getPackageInfo(MICROG_PKG, 0, TEST_USER)
+                                ?.applicationInfo?.dataDir
+                            val prefsDir = dataDir?.let { File(it, "shared_prefs") }
+                            val files = prefsDir?.listFiles()?.map { it.name } ?: emptyList()
+                            appendLine("microG prefs files: " +
+                                if (files.isEmpty()) "none (open microG settings/self-check once)"
+                                else files.joinToString())
+                            val joined = prefsDir?.listFiles()
+                                ?.filter { it.name.endsWith(".xml") }
+                                ?.joinToString { runCatching { it.readText() }.getOrDefault("") }
+                                ?: ""
+                            appendLine("microG check-in key present: " +
+                                joined.contains("checkin", ignoreCase = true) +
+                                ", GCM key present: " +
+                                (joined.contains("gcm", ignoreCase = true) ||
+                                    joined.contains("cloud", ignoreCase = true)))
+                            appendLine("microG self-check: tap 2b and screenshot " +
+                                "signature spoofing / device registration / cloud messaging rows")
+                        }
                         runCatching {
                             val trace = File(ctx.cacheDir, "init_trace.txt")
                             if (trace.exists()) {

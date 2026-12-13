@@ -367,6 +367,16 @@ class ClonerApp : Application() {
                 File(cacheDir, "last_crash_$proc.txt").writeText(
                     "${Date()} [$proc]\nThread: ${thread.name}\n${sw}"
                 )
+                // Lab 1.0.198: also append to the Lab-readable
+                // crashes file Diagnostics shows (guest handler in
+                // BActivityThread appends to the same file).
+                if (packageName.endsWith(".lab")) {
+                    runCatching {
+                        val f = File(cacheDir, "lab_crashes.txt")
+                        val prev = if (f.exists()) f.readText().takeLast(32768) else ""
+                        f.writeText(prev + "\n=== ${Date()} proc=$proc thread=${thread.name} ===\n$sw")
+                    }
+                }
                 // v1.0.176: health marker for the automatic report upload
                 // (event-driven trigger - see HealthMarkers/ReportUploader).
                 runCatching {
