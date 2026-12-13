@@ -65,8 +65,25 @@ android {
         // BlackBox ফর্ক ইচ্ছা করে targetSdk 28 রাখে — নতুন Android-এর
         // আচরণ পরিবর্তনে hook ভাঙা এড়াতে। ব্যক্তিগত ব্যবহারে ঠিক আছে।
         targetSdk = 28
-        versionCode = 174
-        versionName = "1.0.189"
+        versionCode = 176
+        versionName = "1.0.191"
+    }
+
+    // Lab edition (2026-12-12, rifa approved): separate test app that
+    // installs BESIDE the real CloneMe (own package/UID/data), so the
+    // microG experiment can never touch his working Facebook clone.
+    flavorDimensions += "edition"
+    productFlavors {
+        create("standard") {
+            dimension = "edition"
+            manifestPlaceholders["appLabel"] = "CloneMe"
+        }
+        create("lab") {
+            dimension = "edition"
+            applicationIdSuffix = ".lab"
+            versionNameSuffix = "-lab"
+            manifestPlaceholders["appLabel"] = "CloneMe Lab"
+        }
     }
 
     compileOptions {
@@ -92,4 +109,20 @@ dependencies {
 
     // BlackBox ভার্চুয়াল ইঞ্জিন
     implementation(project(":blackbox:Bcore"))
+}
+
+// Lab CI: the workflow uploads app/build/outputs/apk/debug/app-debug.apk
+// and the GitHub integration cannot edit workflow files, so copy the
+// lab APK to that path after the lab build.
+tasks.configureEach {
+    if (name == "assembleLabDebug") doLast {
+        val src = layout.buildDirectory
+            .file("outputs/apk/lab/debug/app-lab-debug.apk").get().asFile
+        val dstDir = layout.buildDirectory
+            .dir("outputs/apk/debug").get().asFile
+        if (src.exists()) {
+            dstDir.mkdirs()
+            src.copyTo(File(dstDir, "app-debug.apk"), overwrite = true)
+        }
+    }
 }

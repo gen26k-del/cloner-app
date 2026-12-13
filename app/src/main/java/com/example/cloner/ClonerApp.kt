@@ -456,18 +456,21 @@ class ClonerApp : Application() {
                 // then poll every ~2 minutes while this process lives
                 // so the ~3-minute event debounce is honoured; plus the
                 // automatic update check (itself throttled to ~20h).
+                // Lab edition: never auto-upload reports or check for
+                // main-app updates from inside the test app.
+                val isLab = packageName.endsWith(".lab")
                 runCatching {
-                    ReportUploader.kick(this)
+                    if (!isLab) ReportUploader.kick(this)
                     val kickHandler = android.os.Handler(android.os.Looper.getMainLooper())
                     val kickLoop = object : Runnable {
                         override fun run() {
-                            ReportUploader.kick(this@ClonerApp)
+                            if (!isLab) ReportUploader.kick(this@ClonerApp)
                             kickHandler.postDelayed(this, 2 * 60 * 1000L)
                         }
                     }
                     kickHandler.postDelayed(kickLoop, 2 * 60 * 1000L)
                 }
-                runCatching { UpdateChecker.checkAuto(this) }
+                runCatching { if (!isLab) UpdateChecker.checkAuto(this) }
                 val svc = android.content.Intent(this, KeepAliveService::class.java)
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
                     startForegroundService(svc)

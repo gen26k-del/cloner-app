@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <!-- Test app = exact CloneMe experience (rifa 2026-12-13):
+             MainActivity stays the launcher/home like the real app.
+             LabActivity (microG engine screen) is opened from the
+             home menu, not a separate launcher. -->
+        <activity
+            android:name=".LabActivity"
+            android:exported="false"
+            android:label="microG Engine" />
+    </application>
+</manifest>

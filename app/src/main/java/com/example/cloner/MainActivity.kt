@@ -533,7 +533,9 @@ fun ClonerAppScreen() {
             }.getOrDefault("checking")
         }
         // v1.0.100: GMS নিজে থেকেই ইনস্টল হবে (Multiple App-এর মতো — আলাদা বোতাম নেই)।
-        if (gmsState == "ready") {
+        // Lab edition: real GMS must NOT auto-install; microG is the
+        // whole point of the test and real GMS would confound it.
+        if (gmsState == "ready" && !ctx.packageName.endsWith(".lab")) {
             scope.launch(Dispatchers.IO) {
                 val ok = runCatching { BlackBoxCore.get().installGms(0).success }
                     .getOrDefault(false)
@@ -1306,6 +1308,22 @@ fun ClonerAppScreen() {
                             expanded = menuOpen,
                             onDismissRequest = { menuOpen = false }
                         ) {
+                            if (ctx.packageName.endsWith(".lab")) {
+                                DropdownMenuItem(
+                                    text = { Text("microG Engine (Lab)") },
+                                    onClick = {
+                                        menuOpen = false
+                                        runCatching {
+                                            ctx.startActivity(
+                                                android.content.Intent().setClassName(
+                                                    ctx.packageName,
+                                                    "com.example.cloner.LabActivity"
+                                                )
+                                            )
+                                        }.onFailure { toast("Could not open microG Engine: ${it.message}") }
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("Smart Report") },
                                 onClick = { menuOpen = false; generateReport() }
@@ -1320,7 +1338,7 @@ fun ClonerAppScreen() {
                             )
                             DropdownMenuItem(
                                 text = { Text("Check for updates") },
-                                onClick = { menuOpen = false; UpdateChecker.checkManual(ctx) }
+                                onClick = { menuOpen = false; if (!ctx.packageName.endsWith(".lab")) UpdateChecker.checkManual(ctx) else toast("Updates are disabled in CloneMe Lab") }
                             )
                             DropdownMenuItem(
                                 text = { Text("Send report now") },

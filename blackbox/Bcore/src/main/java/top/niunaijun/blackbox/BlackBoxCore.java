@@ -1851,7 +1851,7 @@ public class BlackBoxCore extends ClientConfiguration {
                 }
             } catch (Throwable ignored) { }
             java.io.File cacheDir = context != null ? context.getCacheDir()
-                    : new java.io.File("/data/data/com.example.cloner/cache");
+                    : new java.io.File("/data/data/" + getHostPkg() + "/cache");
             java.io.File f = new java.io.File(cacheDir, "init_trace.txt");
             java.io.FileWriter w = new java.io.FileWriter(f, true);
             w.write(new java.util.Date() + " [" + proc + "] " + marker + "\n");

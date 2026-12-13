@@ -31,7 +31,25 @@ public class IAlarmManagerProxy extends BinderInvocationStub {
     public static class Set extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            return 0;
+            // Forward instead of swallowing: guest alarms (incl. microG MCS
+            // heartbeat/reconnect) must actually fire. Rewrite the calling
+            // package argument to the host package so the real AlarmManager
+            // accepts it under our UID. Any failure falls back to the old
+            // swallow behaviour rather than crashing the guest.
+            try {
+                if (args != null) {
+                    for (int i = 0; i < args.length; i++) {
+                        if (args[i] instanceof String) {
+                            args[i] = top.niunaijun.blackbox.BlackBoxCore.getHostPkg();
+                            break;
+                        }
+                    }
+                }
+                Object r = method.invoke(who, args);
+                return r != null ? r : 0;
+            } catch (Throwable t) {
+                return 0;
+            }
         }
     }
 
