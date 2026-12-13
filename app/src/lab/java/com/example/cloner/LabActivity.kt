@@ -276,7 +276,11 @@ private fun LabScreen() {
                         runCatching {
                             val clones = Engine.current.listClones()
                             appendLine("Clones in Lab: ${clones.size}")
-                            clones.forEach { appendLine(" - ${it.pkg} (user ${it.userId})") }
+                            clones.forEach {
+                                appendLine(" - ${it.pkg} (user ${it.userId}, microG in slot: ${LabMicroG.isInSlot(it.userId)})")
+                            }
+                            appendLine("Last launches:")
+                            LabMicroG.launchTrace(ctx).forEach { appendLine(" $it") }
                         }
                         runCatching {
                             val trace = File(ctx.cacheDir, "init_trace.txt")

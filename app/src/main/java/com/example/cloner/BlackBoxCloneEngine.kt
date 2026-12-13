@@ -118,7 +118,13 @@ class BlackBoxCloneEngine : CloneEngine {
     override fun launchClone(packageName: String, userId: Int): Result<Unit> = runCatching {
         // Lab 1.0.193 launch gate: no GMS-less guest launches.
         LabMicroG.launchGate(BlackBoxCore.getContext(), packageName, userId)
-            ?.let { throw IllegalStateException(it) }
+            ?.let {
+                LabMicroG.traceLaunch(BlackBoxCore.getContext(),
+                    "GATE $packageName slot$userId: $it")
+                throw IllegalStateException(it)
+            }
+        LabMicroG.traceLaunch(BlackBoxCore.getContext(),
+            "LAUNCH $packageName slot$userId microG=${LabMicroG.isInSlot(userId)}")
         if (!isCloneInstalled(packageName, userId)) {
             throw IllegalStateException("Clone is not installed - clone it first")
         }
@@ -140,6 +146,8 @@ class BlackBoxCloneEngine : CloneEngine {
         }
         if (intent != null) {
             val ok = core().launchApk(packageName, userId)
+            LabMicroG.traceLaunch(BlackBoxCore.getContext(),
+                "launchApk $packageName slot$userId -> $ok")
             if (!ok) throw IllegalStateException(
                 "intent exists (${intent.component?.className}) but launchApk false"
             )

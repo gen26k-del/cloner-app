@@ -67,10 +67,39 @@ object LabMicroG {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
+    // Lab 1.0.194: hashing 108 MB on every launch-gate call made
+    // taps feel dead. Cache by size+mtime after first full verify.
+    @Volatile private var verifiedStamp: String? = null
+
     private fun verifiedApk(ctx: Context): File? {
         val apk = File(ctx.cacheDir, "microg.apk")
-        return if (apk.exists() && apk.length() == SIZE && sha256(apk) == SHA256) apk else null
+        if (!apk.exists() || apk.length() != SIZE) return null
+        val stamp = "${apk.length()}:${apk.lastModified()}"
+        if (verifiedStamp == stamp) return apk
+        return if (sha256(apk) == SHA256) {
+            verifiedStamp = stamp
+            apk
+        } else null
     }
+
+    // Lab 1.0.194 launch trace: every gated/attempted launch is
+    // recorded so Diagnostics can show WHY a clone did not open
+    // (gate message, launchApk false, exception) instead of the
+    // user seeing nothing happen.
+    fun traceLaunch(ctx: Context, line: String) {
+        if (!isLab(ctx)) return
+        runCatching {
+            val f = File(ctx.cacheDir, "lab_launch_trace.txt")
+            val prev = if (f.exists()) f.readLines().takeLast(29) else emptyList()
+            f.writeText((prev + "${System.currentTimeMillis()} $line").joinToString("\n") + "\n")
+        }
+    }
+
+    fun launchTrace(ctx: Context): List<String> =
+        runCatching {
+            File(ctx.cacheDir, "lab_launch_trace.txt")
+                .takeIf { it.exists() }?.readLines()?.takeLast(10) ?: emptyList()
+        }.getOrDefault(emptyList())
 
     /** Download (hash-pinned) if needed. Blocking; call off main thread. */
     @Synchronized
@@ -150,6 +179,15 @@ object LabMicroG {
         Thread({
             try {
                 ensureInSlot(appCtx, 0)
+                // Lab 1.0.194: pre-warm microG into every slot that
+                // already has clones, so Chrome/Gemini in slot >=1
+                // never wait on a gate install at tap time.
+                runCatching {
+                    BlackBoxCloneEngine().listClones()
+                        .map { it.userId }.distinct()
+                        .filter { it != 0 }
+                        .forEach { uid -> runCatching { ensureInSlot(appCtx, uid) } }
+                }
                 downloadState = "ready"
             } catch (e: Throwable) {
                 downloadState = "failed: ${e.message}"
