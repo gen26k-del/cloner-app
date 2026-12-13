@@ -340,6 +340,22 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
                     + " id=" + id + " via=" + via + " pkg=" + packageName);
         }
         rememberPoster(callingPid, packageName);
+        // Lab 1.0.192: server-side nag guard - "Install/Get Google Play
+        // services" never surfaces, so its market:// PendingIntent can
+        // never escape to the host Play Store.
+        try {
+            if (notification != null && notification.extras != null) {
+                CharSequence t = notification.extras.getCharSequence(Notification.EXTRA_TITLE);
+                CharSequence x = notification.extras.getCharSequence(Notification.EXTRA_TEXT);
+                String ts = t != null ? t.toString() : "";
+                String xs = x != null ? x.toString() : "";
+                if ((ts.contains("Google Play services") || xs.contains("Google Play services"))
+                        && (ts.contains("Install") || ts.contains("Get") || xs.contains("Install"))) {
+                    traceNotifyEvent("NotifyNagDrop192srv: pkg=" + packageName + " id=" + id);
+                    return;
+                }
+            }
+        } catch (Throwable ignored) { }
         notification = fixNotificationIcons(notification, packageName, userId);
         int notificationId = getNotificationId(userId, id, packageName);
 

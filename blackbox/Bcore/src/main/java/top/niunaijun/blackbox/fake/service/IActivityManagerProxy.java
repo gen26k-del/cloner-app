@@ -152,16 +152,17 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                 // ফিরিয়ে দেয় (SecurityException), আর Google app-এর init
                 // সেখানেই আটকায়; ভার্চুয়াল GMS-এর নিজের AppDoctorProvider
                 // আছে, নিচের virtual resolve-ই ঠিক পথ।
-                if (!((String) auth).contains("appdoctor")
-                        && (auth.equals("settings")
+                // Lab 1.0.192: default-deny host GMS/GSF/Vending providers.
+                // Guest must use the in-space microG provider (virtual
+                // resolve below) or get null - never the phone's real GMS.
+                // (Phone verdict 2026-12-13: guest believed GMS missing and
+                // nagged "Install Google Play services", tap escaped to
+                // host Play Store.)
+                if (auth.equals("settings")
                         || auth.equals("media")
                         || auth.equals("telephony")
-                        || ((String) auth).contains("com.google.android.gms")
-                        || ((String) auth).contains("com.android.vending")
-                        || ((String) auth).contains("com.google.android.gsf")
-                        || auth.equals("com.google.android.gms.chimera")
                         || auth.equals("com.huawei.android.launcher.settings")
-                        || auth.equals("com.hihonor.android.launcher.settings"))) {
+                        || auth.equals("com.hihonor.android.launcher.settings")) {
                     content = method.invoke(who, args);
                     ContentProviderDelegate.update(content, (String) auth);
                     return content;

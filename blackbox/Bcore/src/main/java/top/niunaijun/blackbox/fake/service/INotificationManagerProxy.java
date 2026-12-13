@@ -161,7 +161,9 @@ public class INotificationManagerProxy extends BinderInvocationStub {
             // Play-services wording), only for katana/orca.
             try {
                 String callerPkg = BActivityThread.getAppPackageName();
-                if ("com.facebook.katana".equals(callerPkg) || "com.facebook.orca".equals(callerPkg)) {
+                // Lab 1.0.192: drop for ANY guest (phone verdict: nag
+                // reached rifa and tap escaped to host Play Store).
+                if (true) {
                     boolean nag = (id == 10436);
                     if (!nag && notification != null && notification.extras != null) {
                         CharSequence t = notification.extras.getCharSequence(Notification.EXTRA_TITLE);
@@ -171,7 +173,7 @@ public class INotificationManagerProxy extends BinderInvocationStub {
                     }
                     if (nag) {
                         BlackBoxCore.traceInitPublic(BlackBoxCore.getContext(),
-                                "NotifyNagDrop181: pkg=" + callerPkg + " id=" + id);
+                                "NotifyNagDrop192: pkg=" + callerPkg + " id=" + id);
                         return 0;
                     }
                 }

@@ -35,6 +35,7 @@ class BlackBoxCloneEngine : CloneEngine {
      * ইনস্টলের পর split/base APK থেকে native lib কপি করা হয় (best-effort)।
      */
     override fun installClone(packageName: String, userId: Int): Result<Unit> = runCatching {
+        ensureMicroGForSlot(packageName, userId)
         val result = core().installPackageAsUser(packageName, userId)
         if (!result.success) {
             throw IllegalStateException(result.msg ?: "Install failed")
@@ -91,7 +92,24 @@ class BlackBoxCloneEngine : CloneEngine {
         Unit
     }
 
+    // Lab 1.0.192: per-slot microG. In Lab only, before a guest launches
+    // in slot userId, install the already-downloaded+hash-verified microG
+    // APK (LabActivity cache) into THAT slot if absent, so the guest sees
+    // in-space GMS instead of believing Play services is missing.
+    private fun ensureMicroGForSlot(packageName: String, userId: Int) {
+        try {
+            val ctx = BlackBoxCore.getContext()
+            if (!ctx.packageName.endsWith(".lab")) return
+            if (packageName == "com.google.android.gms") return
+            if (core().isInstalled("com.google.android.gms", userId)) return
+            val apk = File(ctx.cacheDir, "microg.apk")
+            if (!apk.exists() || apk.length() != 108520063L) return
+            installApk(apk, userId)
+        } catch (_: Exception) { }
+    }
+
     override fun launchClone(packageName: String, userId: Int): Result<Unit> = runCatching {
+        ensureMicroGForSlot(packageName, userId)
         if (!isCloneInstalled(packageName, userId)) {
             throw IllegalStateException("Clone is not installed - clone it first")
         }

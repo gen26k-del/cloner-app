@@ -538,6 +538,12 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             int flags = MethodParameterUtils.toInt(args[1]);
             ProviderInfo providerInfo = BlackBoxCore.getBPackageManager().resolveContentProvider(authority, flags, BActivityThread.getUserId());
             if (providerInfo == null) {
+                // Lab 1.0.192: never fall through to host GMS/GSF/Vending.
+                if (authority != null && (authority.contains("com.google.android.gms")
+                        || authority.contains("com.android.vending")
+                        || authority.contains("com.google.android.gsf"))) {
+                    return null;
+                }
                 return method.invoke(who, args);
             }
             return providerInfo;
