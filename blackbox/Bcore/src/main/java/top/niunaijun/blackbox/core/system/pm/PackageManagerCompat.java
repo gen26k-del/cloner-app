@@ -68,7 +68,23 @@ public class PackageManagerCompat {
         // judged in-space GMS (microG 252432036) as version 0 =
         // unsupported/too old, regardless of signature presentation.
         if (BuildCompat.isPie()) {
-            pi.longVersionCode = p.mVersionCode & 0xffffffffL;
+            // PackageInfo.longVersionCode is not a public SDK field, so
+            // set it reflectively: setLongVersionCode(long) first, then
+            // the hidden field as fallback. pi.versionCode above stays
+            // set for pre-Pie / legacy readers either way.
+            long longVersionCode = p.mVersionCode & 0xffffffffL;
+            try {
+                PackageInfo.class.getMethod("setLongVersionCode", long.class)
+                        .invoke(pi, longVersionCode);
+            } catch (Throwable methodFailed) {
+                try {
+                    java.lang.reflect.Field field =
+                            PackageInfo.class.getDeclaredField("longVersionCode");
+                    field.setAccessible(true);
+                    field.setLong(pi, longVersionCode);
+                } catch (Throwable ignored) {
+                }
+            }
         }
         pi.versionName = p.mVersionName;
         pi.sharedUserId = p.mSharedUserId;
