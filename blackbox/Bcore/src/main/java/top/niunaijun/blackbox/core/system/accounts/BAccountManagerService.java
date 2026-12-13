@@ -116,7 +116,10 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
     @Override
     public void onPackageInstalled(String packageName, int userId) {
-        loadAuthenticatorCache(packageName);
+        // Full rebuild: loadAuthenticatorCache(packageName) cleared the whole
+        // cache then reloaded only the new package, evicting microG's Google
+        // authenticator whenever any clone was installed after microG.
+        loadAuthenticatorCache(null);
     }
 
     private void loadAccounts() {
@@ -200,15 +203,13 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     @Override
     public AuthenticatorDescription[] getAuthenticatorTypes(int userId) throws RemoteException {
         
-        BUserAccounts userAccounts = getUserAccounts(userId);
+        // Return every registered authenticator type, not only types that
+        // already have an account: before first sign-in there are no
+        // accounts, and guests (Gemini/Google) check this list to decide
+        // whether Google sign-in exists at all.
         List<AuthenticatorDescription> authenticatorDescriptions = new ArrayList<>();
-        synchronized (userAccounts.lock) {
-            for (BAccount account : userAccounts.accounts) {
-                AuthenticatorInfo authenticatorInfo = mAuthenticatorCache.authenticators.get(account.account.type);
-                if (authenticatorInfo != null) {
-                    authenticatorDescriptions.add(authenticatorInfo.desc);
-                }
-            }
+        for (AuthenticatorInfo authenticatorInfo : mAuthenticatorCache.authenticators.values()) {
+            authenticatorDescriptions.add(authenticatorInfo.desc);
         }
         return authenticatorDescriptions.toArray(new AuthenticatorDescription[]{});
     }

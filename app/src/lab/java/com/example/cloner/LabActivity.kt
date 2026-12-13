@@ -296,6 +296,12 @@ private fun LabScreen() {
                                 "GMS slot0: version=${pi?.versionName} code=${pi?.versionCode}" +
                                     " long=${pi?.longVersionCode} enabled=${pi?.applicationInfo?.enabled}")
                         }
+                        runCatching {
+                            val types = top.niunaijun.blackbox.core.system.accounts.BAccountManagerService.get()
+                                .getAuthenticatorTypes(TEST_USER)
+                            appendLine("Authenticator types: " +
+                                if (types.isEmpty()) "NONE" else types.joinToString { it.type })
+                        }
                         appendLine("Lab package: ${ctx.packageName}")
                         runCatching {
                             val clones = Engine.current.listClones()
