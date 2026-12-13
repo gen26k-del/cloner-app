@@ -296,10 +296,10 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             
             
             if (hideGms178(packageName, "getPackageInfo")) return null;
-            if ("com.android.vending".equals(packageName)) {
-                return createFakeGooglePlayServicesPackageInfo();
-            }
-            
+            // Lab 1.0.195: no fake vending. com.android.vending presents
+            // real data only if really installed in-space, else not found
+            // (signature presentation spec 2026-12-12).
+
             PackageInfo packageInfo = BlackBoxCore.getBPackageManager().getPackageInfo(packageName, flags, BlackBoxCore.getUserId());
             tracePmCheck("getPackageInfo", packageName, packageInfo != null);
             if (packageInfo != null) {
@@ -323,21 +323,69 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             return null;
         }
         
-        private PackageInfo createFakeGooglePlayServicesPackageInfo() {
-            PackageInfo packageInfo = new PackageInfo();
-            packageInfo.packageName = "com.android.vending";
-            packageInfo.versionName = "33.8.16-21";
-            packageInfo.versionCode = 83381621;
-            
-            ApplicationInfo appInfo = new ApplicationInfo();
-            appInfo.packageName = "com.android.vending";
-            appInfo.name = "Google Play Store";
-            appInfo.flags = ApplicationInfo.FLAG_SYSTEM;
-            appInfo.uid = 10001; 
-            packageInfo.applicationInfo = appInfo;
-            
-            Slog.d(TAG, "GetPackageInfo: Providing fake Google Play Services info");
-            return packageInfo;
+    }
+
+    // Lab 1.0.195: signature answers must agree with getPackageInfo
+    // presentation (real certs; pinned microG presented as Google).
+    // Unhooked, these forwarded to the host PM, which answers for the
+    // host's real packages, not the virtual space.
+    private static android.content.pm.Signature[] presentedSigs(String pkg) {
+        try {
+            PackageInfo pi = BlackBoxCore.getBPackageManager().getPackageInfo(
+                    pkg, PackageManager.GET_SIGNATURES, BlackBoxCore.getUserId());
+            return pi != null ? pi.signatures : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    @ProxyMethod("checkSignatures")
+    public static class CheckSignatures extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            android.content.pm.Signature[] a = presentedSigs((String) args[0]);
+            android.content.pm.Signature[] b = presentedSigs((String) args[1]);
+            if (a == null || b == null) {
+                return PackageManager.SIGNATURE_UNKNOWN_PACKAGE;
+            }
+            if (a.length == 0 || b.length == 0) {
+                return PackageManager.SIGNATURE_NO_MATCH;
+            }
+            java.util.Set<String> setA = new java.util.HashSet<>();
+            for (android.content.pm.Signature sig : a) setA.add(sig.toCharsString());
+            for (android.content.pm.Signature sig : b) {
+                if (!setA.contains(sig.toCharsString())) {
+                    return PackageManager.SIGNATURE_NO_MATCH;
+                }
+            }
+            return a.length == b.length
+                    ? PackageManager.SIGNATURE_MATCH
+                    : PackageManager.SIGNATURE_NO_MATCH;
+        }
+    }
+
+    @ProxyMethod("hasSigningCertificate")
+    public static class HasSigningCertificate extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            // IPackageManager.hasSigningCertificate(String, byte[], int)
+            String pkg = (String) args[0];
+            byte[] cert = (byte[]) args[1];
+            int type = MethodParameterUtils.toInt(args[2]);
+            android.content.pm.Signature[] sigs = presentedSigs(pkg);
+            if (sigs == null || cert == null) return false;
+            for (android.content.pm.Signature sig : sigs) {
+                if (type == PackageManager.CERT_INPUT_RAW_X509) {
+                    if (java.util.Arrays.equals(sig.toByteArray(), cert)) return true;
+                } else if (type == PackageManager.CERT_INPUT_SHA256) {
+                    String presented = top.niunaijun.blackbox.core.system.pm
+                            .SignaturePresentation.sha256Hex(sig.toByteArray());
+                    StringBuilder sb = new StringBuilder();
+                    for (byte by : cert) sb.append(String.format("%02x", by));
+                    if (presented.equals(sb.toString())) return true;
+                }
+            }
+            return false;
         }
     }
 

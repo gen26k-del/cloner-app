@@ -198,27 +198,22 @@ public class PackageManagerCompat {
                 }
             }
         }
-        PackageInfo base = null;
-        try {
-            base = BlackBoxCore.getContext().getPackageManager().getPackageInfo(p.packageName, flags);
-        } catch (PackageManager.NameNotFoundException ignored) {
-        }
+        // Targeted signature presentation (Lab 1.0.195): real APK signing
+        // data for every package; ONLY the pinned in-space microG build
+        // is presented with Google's GMS certificate. The old behaviour
+        // (host PM signatures for any package also present on the host)
+        // is removed: no host-signing fallback for arbitrary packages.
+        // See SignaturePresentation.
+        android.content.pm.Signature[] presented =
+                SignaturePresentation.presentedSignatures(p);
         if ((flags & PackageManager.GET_SIGNATURES) != 0) {
-            if (base == null) {
-                pi.signatures = p.mSignatures;
-            } else {
-                pi.signatures = base.signatures;
-            }
+            pi.signatures = presented;
         }
         if (BuildCompat.isPie()) {
             if ((flags & PackageManager.GET_SIGNING_CERTIFICATES) != 0) {
-                if (base == null) {
-                    PackageParser.SigningDetails signingDetails = PackageParser.SigningDetails.UNKNOWN;
-                    BRPackageParserSigningDetails.get(signingDetails)._set_signatures(p.mSigningDetails.signatures);
-                    pi.signingInfo = BRSigningInfo.get()._new(signingDetails);
-                } else {
-                    pi.signingInfo = base.signingInfo;
-                }
+                PackageParser.SigningDetails signingDetails = PackageParser.SigningDetails.UNKNOWN;
+                BRPackageParserSigningDetails.get(signingDetails)._set_signatures(presented);
+                pi.signingInfo = BRSigningInfo.get()._new(signingDetails);
             }
         }
         // সব অ্যারে ফিল্ড null না রেখে খালি অ্যারে দাও — Lite অ্যাপসহ অনেক অ্যাপ

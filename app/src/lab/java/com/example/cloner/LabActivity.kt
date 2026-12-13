@@ -272,6 +272,23 @@ private fun LabScreen() {
                 scope.launch(Dispatchers.IO) {
                     val diag = buildString {
                         appendLine(microgStatus())
+                        runCatching {
+                            val pi = BlackBoxCore.getBPackageManager().getPackageInfo(
+                                MICROG_PKG,
+                                android.content.pm.PackageManager.GET_SIGNATURES,
+                                TEST_USER
+                            )
+                            val sha1 = pi?.signatures?.firstOrNull()?.let {
+                                java.security.MessageDigest.getInstance("SHA-1")
+                                    .digest(it.toByteArray())
+                                    .joinToString("") { b -> "%02x".format(b) }
+                            }
+                            appendLine(
+                                "GMS presented signer SHA-1: ${sha1 ?: "none"}" +
+                                    if (sha1 == "38918a453d07199354f8b19af05ec6562ced5788")
+                                        " (Google)" else " (NOT Google)"
+                            )
+                        }
                         appendLine("Lab package: ${ctx.packageName}")
                         runCatching {
                             val clones = Engine.current.listClones()
