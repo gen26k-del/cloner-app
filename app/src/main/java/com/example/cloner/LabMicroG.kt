@@ -132,8 +132,15 @@ object LabMicroG {
         return apk
     }
 
-    fun isInSlot(userId: Int): Boolean =
-        runCatching { BlackBoxCore.get().isInstalled(PKG, userId) }.getOrDefault(false)
+    /** VersionName of in-space GMS in a slot, null if absent. */
+    fun slotVersion(userId: Int): String? = runCatching {
+        BlackBoxCore.getBPackageManager().getPackageInfo(PKG, 0, userId)?.versionName
+    }.getOrNull()
+
+    // Lab 1.0.196: isInstalled alone was not enough - if REAL host
+    // GMS occupied the slot, microG never installed and signature
+    // presentation never applied. Only the pinned microG counts.
+    fun isInSlot(userId: Int): Boolean = slotVersion(userId) == VERSION
 
     /**
      * Make sure microG is installed in [userId]'s slot, downloading
@@ -145,7 +152,10 @@ object LabMicroG {
         val apk = ensureDownloaded(ctx)
         val result = BlackBoxCloneEngine().installApk(apk, userId)
         result.getOrThrow()
-        check(isInSlot(userId)) { "microG install did not register in slot $userId" }
+        check(isInSlot(userId)) {
+            "microG install did not register in slot $userId" +
+                " (slot GMS version now: ${slotVersion(userId) ?: "none"})"
+        }
     }
 
     /**

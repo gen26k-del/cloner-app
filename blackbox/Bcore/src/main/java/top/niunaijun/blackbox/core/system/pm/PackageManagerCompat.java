@@ -62,6 +62,14 @@ public class PackageManagerCompat {
         PackageInfo pi = new PackageInfo();
         pi.packageName = p.packageName;
         pi.versionCode = p.mVersionCode;
+        // Lab 1.0.196: longVersionCode was never set, so every guest
+        // saw getLongVersionCode()==0. Modern GoogleApiAvailability /
+        // play-services-base version checks read the long code and
+        // judged in-space GMS (microG 252432036) as version 0 =
+        // unsupported/too old, regardless of signature presentation.
+        if (BuildCompat.isPie()) {
+            pi.longVersionCode = p.mVersionCode & 0xffffffffL;
+        }
         pi.versionName = p.mVersionName;
         pi.sharedUserId = p.mSharedUserId;
         pi.sharedUserLabel = p.mSharedUserLabel;

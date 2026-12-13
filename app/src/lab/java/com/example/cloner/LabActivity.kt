@@ -289,12 +289,19 @@ private fun LabScreen() {
                                         " (Google)" else " (NOT Google)"
                             )
                         }
+                        runCatching {
+                            val pi = BlackBoxCore.getBPackageManager().getPackageInfo(
+                                MICROG_PKG, 0, TEST_USER)
+                            appendLine(
+                                "GMS slot0: version=${pi?.versionName} code=${pi?.versionCode}" +
+                                    " long=${pi?.longVersionCode} enabled=${pi?.applicationInfo?.enabled}")
+                        }
                         appendLine("Lab package: ${ctx.packageName}")
                         runCatching {
                             val clones = Engine.current.listClones()
                             appendLine("Clones in Lab: ${clones.size}")
                             clones.forEach {
-                                appendLine(" - ${it.pkg} (user ${it.userId}, microG in slot: ${LabMicroG.isInSlot(it.userId)})")
+                                appendLine(" - ${it.pkg} (user ${it.userId}, slot GMS: ${LabMicroG.slotVersion(it.userId) ?: "none"})")
                             }
                             appendLine("Last launches:")
                             LabMicroG.launchTrace(ctx).forEach { appendLine(" $it") }

@@ -256,6 +256,9 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             if (resolveInfo != null) {
                 return resolveInfo;
             }
+            // Lab 1.0.196: GMS-family targets must not resolve to host
+            // components (unbindable inside the space).
+            if (isGmsFamily196(intentTargetPkg178(intent))) return null;
             return method.invoke(who, args);
         }
     }
@@ -275,6 +278,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             if (resolveInfo != null) {
                 return resolveInfo;
             }
+            if (isGmsFamily196(intentTargetPkg178(intent))) return null;
             return method.invoke(who, args);
         }
     }
@@ -576,6 +580,49 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             }
             return method.invoke(who, args);
         }
+    }
+
+    // Lab 1.0.196: queryIntentServices had NO proxy hook, so guest
+    // service discovery (GMS/Chimera/authenticator checks) went to
+    // the HOST PackageManager and saw host GMS components that can
+    // never bind inside the space. Virtual PM first; GMS/GSF/vending
+    // targets never fall through to host.
+    @ProxyMethod("queryIntentServices")
+    public static class QueryIntentServices extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            Intent intent = MethodParameterUtils.getFirstParam(args, Intent.class);
+            String type = MethodParameterUtils.getFirstParam(args, String.class);
+            Integer flags = MethodParameterUtils.getFirstParam(args, Integer.class);
+            if (hideGms178(intentTargetPkg178(intent), "queryIntentServices")) {
+                return BuildCompat.isN()
+                        ? ParceledListSliceCompat.create(new ArrayList<ResolveInfo>())
+                        : new ArrayList<ResolveInfo>();
+            }
+            List<ResolveInfo> resolves = filterHiddenResolves178(sanitizeResolveList(
+                    BlackBoxCore.getBPackageManager().queryIntentServices(
+                            intent, flags, BActivityThread.getUserId())));
+            tracePmCheck("queryIntentServices",
+                    intent == null ? null : intent.getPackage(),
+                    resolves != null && !resolves.isEmpty());
+            if (resolves != null && !resolves.isEmpty()) {
+                return BuildCompat.isN()
+                        ? ParceledListSliceCompat.create(resolves) : resolves;
+            }
+            String target = intentTargetPkg178(intent);
+            if (isGmsFamily196(target)) {
+                return BuildCompat.isN()
+                        ? ParceledListSliceCompat.create(new ArrayList<ResolveInfo>())
+                        : new ArrayList<ResolveInfo>();
+            }
+            return method.invoke(who, args);
+        }
+    }
+
+    private static boolean isGmsFamily196(String pkg) {
+        return "com.google.android.gms".equals(pkg)
+                || "com.google.android.gsf".equals(pkg)
+                || "com.android.vending".equals(pkg);
     }
 
     @ProxyMethod("resolveContentProvider")

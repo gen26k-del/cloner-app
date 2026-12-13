@@ -475,6 +475,20 @@ public class BPackageManager extends BlackManager<IBPackageManagerService> {
         return Collections.emptyList();
     }
 
+    // Lab 1.0.196: wrapper was missing although the AIDL service has
+    // queryIntentServices; guests therefore fell through to host PM.
+    public List<ResolveInfo> queryIntentServices(Intent intent, int flags, int userId) {
+        try {
+            IBPackageManagerService service = getService();
+            if (service != null) {
+                return service.queryIntentServices(intent, flags, userId);
+            }
+        } catch (RemoteException e) {
+            Log.w(TAG, "queryIntentServices failed", e);
+        }
+        return Collections.emptyList();
+    }
+
     public List<ProviderInfo> queryContentProviders(String processName, int uid, int flags, int userId) {
         try {
             IBPackageManagerService service = getService();
