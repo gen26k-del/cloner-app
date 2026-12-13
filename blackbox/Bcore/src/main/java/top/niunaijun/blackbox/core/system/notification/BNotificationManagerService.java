@@ -344,14 +344,21 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
         // services" never surfaces, so its market:// PendingIntent can
         // never escape to the host Play Store.
         try {
-            if (notification != null && notification.extras != null) {
-                CharSequence t = notification.extras.getCharSequence(Notification.EXTRA_TITLE);
-                CharSequence x = notification.extras.getCharSequence(Notification.EXTRA_TEXT);
-                String ts = t != null ? t.toString() : "";
-                String xs = x != null ? x.toString() : "";
-                if ((ts.contains("Google Play services") || xs.contains("Google Play services"))
-                        && (ts.contains("Install") || ts.contains("Get") || xs.contains("Install"))) {
-                    traceNotifyEvent("NotifyNagDrop192srv: pkg=" + packageName + " id=" + id);
+            if (notification != null) {
+                // Lab 1.0.193: scan ticker + every extras CharSequence.
+                StringBuilder sb = new StringBuilder();
+                if (notification.tickerText != null) sb.append(notification.tickerText).append('|');
+                if (notification.extras != null) {
+                    for (String k : notification.extras.keySet()) {
+                        Object v = notification.extras.get(k);
+                        if (v instanceof CharSequence) sb.append(v).append('|');
+                    }
+                }
+                String joined = sb.toString();
+                if (joined.contains("Google Play services")
+                        && (joined.contains("Install") || joined.contains("Get Google")
+                        || joined.contains("won't run") || joined.contains("missing"))) {
+                    traceNotifyEvent("NotifyNagDrop193srv: pkg=" + packageName + " id=" + id);
                     return;
                 }
             }

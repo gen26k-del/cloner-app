@@ -165,15 +165,27 @@ public class INotificationManagerProxy extends BinderInvocationStub {
                 // reached rifa and tap escaped to host Play Store).
                 if (true) {
                     boolean nag = (id == 10436);
-                    if (!nag && notification != null && notification.extras != null) {
-                        CharSequence t = notification.extras.getCharSequence(Notification.EXTRA_TITLE);
-                        CharSequence x = notification.extras.getCharSequence(Notification.EXTRA_TEXT);
-                        nag = (t != null && t.toString().contains("Google Play services"))
-                                || (x != null && x.toString().contains("Google Play services"));
+                    if (!nag && notification != null) {
+                        // Lab 1.0.193: scan ticker + EVERY extras
+                        // CharSequence (title/text/bigText/subText/
+                        // titleBig...), not just title+text - style
+                        // variants put the wording elsewhere.
+                        StringBuilder sb = new StringBuilder();
+                        if (notification.tickerText != null) sb.append(notification.tickerText).append('|');
+                        if (notification.extras != null) {
+                            for (String k : notification.extras.keySet()) {
+                                Object v = notification.extras.get(k);
+                                if (v instanceof CharSequence) sb.append(v).append('|');
+                            }
+                        }
+                        String joined = sb.toString();
+                        nag = joined.contains("Google Play services")
+                                && (joined.contains("Install") || joined.contains("Get Google")
+                                || joined.contains("won't run") || joined.contains("missing"));
                     }
                     if (nag) {
                         BlackBoxCore.traceInitPublic(BlackBoxCore.getContext(),
-                                "NotifyNagDrop192: pkg=" + callerPkg + " id=" + id);
+                                "NotifyNagDrop193: pkg=" + callerPkg + " id=" + id);
                         return 0;
                     }
                 }

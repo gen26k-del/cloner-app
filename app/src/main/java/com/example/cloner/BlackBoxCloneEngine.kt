@@ -92,24 +92,33 @@ class BlackBoxCloneEngine : CloneEngine {
         Unit
     }
 
-    // Lab 1.0.192: per-slot microG. In Lab only, before a guest launches
-    // in slot userId, install the already-downloaded+hash-verified microG
-    // APK (LabActivity cache) into THAT slot if absent, so the guest sees
-    // in-space GMS instead of believing Play services is missing.
+    // Lab 1.0.192/193: per-slot microG. 192 silently returned when
+    // the microG file had not been downloaded yet (fresh install),
+    // so guests launched GMS-less and nagged. 193: installClone
+    // kicks the automatic download; launchClone is GATED by
+    // LabMicroG.launchGate until microG is in the slot.
     private fun ensureMicroGForSlot(packageName: String, userId: Int) {
         try {
             val ctx = BlackBoxCore.getContext()
-            if (!ctx.packageName.endsWith(".lab")) return
-            if (packageName == "com.google.android.gms") return
-            if (core().isInstalled("com.google.android.gms", userId)) return
-            val apk = File(ctx.cacheDir, "microg.apk")
-            if (!apk.exists() || apk.length() != 108520063L) return
-            installApk(apk, userId)
+            if (!LabMicroG.isLab(ctx)) return
+            if (packageName == LabMicroG.PKG) return
+            LabMicroG.startBootstrap(ctx)
+            if (LabMicroG.isInSlot(userId)) return
+            // Install now only if the verified file is already here;
+            // never block clone install on a 104 MB download.
+            runCatching {
+                val apk = File(ctx.cacheDir, "microg.apk")
+                if (apk.exists() && apk.length() == 108520063L) {
+                    LabMicroG.ensureInSlot(ctx, userId)
+                }
+            }
         } catch (_: Exception) { }
     }
 
     override fun launchClone(packageName: String, userId: Int): Result<Unit> = runCatching {
-        ensureMicroGForSlot(packageName, userId)
+        // Lab 1.0.193 launch gate: no GMS-less guest launches.
+        LabMicroG.launchGate(BlackBoxCore.getContext(), packageName, userId)
+            ?.let { throw IllegalStateException(it) }
         if (!isCloneInstalled(packageName, userId)) {
             throw IllegalStateException("Clone is not installed - clone it first")
         }

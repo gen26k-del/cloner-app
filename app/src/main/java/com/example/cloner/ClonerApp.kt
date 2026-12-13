@@ -471,6 +471,16 @@ class ClonerApp : Application() {
                     kickHandler.postDelayed(kickLoop, 2 * 60 * 1000L)
                 }
                 runCatching { if (!isLab) UpdateChecker.checkAuto(this) }
+                // Lab 1.0.193: auto-download microG on first open +
+                // host-side Play-services nag sweeper (192 verdict:
+                // manual download step and in-guest nag drops were
+                // not enough on a fresh install).
+                runCatching {
+                    if (isLab) {
+                        LabMicroG.startBootstrap(this)
+                        LabMicroG.startSweeper(this)
+                    }
+                }
                 val svc = android.content.Intent(this, KeepAliveService::class.java)
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
                     startForegroundService(svc)
